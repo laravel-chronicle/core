@@ -7,6 +7,7 @@ namespace Chronicle\Exports;
 use Chronicle\Entry\Entry;
 use Chronicle\Exceptions\ExportWriteException;
 use Chronicle\Facades\Chronicle;
+use Chronicle\Streams\StreamName;
 use JsonException;
 
 /**
@@ -15,10 +16,13 @@ use JsonException;
 class EntryExporter
 {
     /**
-     * Export entries to an NDJSON file.
+     * Export a stream's entries to an NDJSON file: the whole ledger for the
+     * default stream, and none of another stream's entries for any other.
      */
-    public function export(string $path): EntryExportResult
+    public function export(string $path, string $stream = StreamName::DEFAULT): EntryExportResult
     {
+        StreamName::validate($stream);
+
         /** @var resource|false $handle */
         $handle = @fopen($path, 'wb');
 
@@ -34,6 +38,7 @@ class EntryExporter
 
         try {
             Chronicle::newEntryQuery()
+                ->where('stream', $stream)
                 ->orderBy('sequence')
                 ->chunk(500, function ($entries) use (
                     &$handle,
@@ -75,6 +80,7 @@ class EntryExporter
             firstEntryId: $firstEntryId,
             lastEntryId: $lastEntryId,
             datasetHash: hash_final($hashContext),
+            stream: $stream,
         );
     }
 

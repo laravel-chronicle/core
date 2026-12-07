@@ -21,6 +21,7 @@ final class EntryExportResult
         public ?string $firstEntryId,
         public ?string $lastEntryId,
         public string $datasetHash = '',
+        public string $stream = 'default',
     ) {
         //
     }

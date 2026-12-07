@@ -207,3 +207,35 @@ it('keeps the resume progress of each stream apart', function () {
         ->expectsOutput('Resume found no previous run; running full verification.')
         ->assertExitCode(0);
 });
+
+it('reports on one stream', function () {
+    writeTwoTenants();
+
+    $path = storage_path('chronicle-test-report-'.uniqid().'.html');
+
+    $this->artisan('chronicle:report', ['path' => $path, '--stream' => 'tenant:1'])
+        ->expectsOutputToContain('Stream: tenant:1')
+        ->expectsOutputToContain('Entries: 3')
+        ->assertExitCode(0);
+
+    $html = (string) file_get_contents($path);
+    @unlink($path);
+
+    expect($html)->toContain('&quot;stream&quot;:&quot;tenant:1&quot;')
+        ->and($html)->toContain('<th class="label">Stream</th>');
+});
+
+it('keeps the default stream report free of any stream', function () {
+    recordInStream('default');
+    writeTwoTenants();
+
+    $path = storage_path('chronicle-test-report-'.uniqid().'.html');
+
+    $this->artisan('chronicle:report', ['path' => $path])->expectsOutputToContain('Entries: 1')->assertExitCode(0);
+
+    $html = (string) file_get_contents($path);
+    @unlink($path);
+
+    expect($html)->not->toContain('&quot;stream&quot;')
+        ->and($html)->not->toContain('<th class="label">Stream</th>');
+});

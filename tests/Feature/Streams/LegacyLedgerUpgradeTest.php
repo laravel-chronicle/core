@@ -98,7 +98,8 @@ it('verifies an export written before streams', function () {
     $result = app(ExportVerifier::class)->verify(__DIR__.'/../../Fixtures/legacy-ledger/export');
 
     expect($result->isValid())->toBeTrue()
-        ->and($result->entryCount())->toBe(6);
+        ->and($result->entryCount())->toBe(6)
+        ->and($result->stream())->toBe('default');
 });
 
 it('verifies the same export before and after the upgrade', function () {

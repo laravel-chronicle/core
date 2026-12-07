@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Chronicle\Verification;
 
+use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Exceptions\UnknownSigningKeyException;
 use Chronicle\Exports\ExportFormat;
+use Chronicle\Exports\ExportSigner;
 use Chronicle\Hashing\ChainHasher;
 use Chronicle\Signing\KeyRing;
+use Chronicle\Streams\StreamName;
 use Chronicle\Support\CanonicalPayloadSerializer;
 use JsonException;
 
@@ -87,7 +90,16 @@ readonly class ExportVerifier
             return ExportVerificationResult::failure($signatureValidationFailure);
         }
 
-        $entriesInspection = $this->inspectEntries($entriesPath, $manifest);
+        // Exports written before streams have no `stream` in the manifest; they
+        // hold the default stream. The name is covered by the signature for any
+        // other stream, and seeds the chain's genesis for all of them.
+        try {
+            $stream = StreamName::normalize($manifest['stream'] ?? null);
+        } catch (InvalidStreamException) {
+            return ExportVerificationResult::failure(VerificationFailure::ManifestInvalid->value);
+        }
+
+        $entriesInspection = $this->inspectEntries($entriesPath, $manifest, $stream);
         if (is_string($entriesInspection)) {
             return ExportVerificationResult::failure($entriesInspection);
         }
@@ -121,17 +133,20 @@ readonly class ExportVerifier
             ? $signature['key_id']
             : null;
 
+        /** @var string|null $manifestFirstEntryId */
         $manifestFirstEntryId = $manifest['first_entry_id'];
 
+        /** @var string|null $manifestLastEntryId */
         $manifestLastEntryId = $manifest['last_entry_id'];
 
-        $canonical = json_encode([
-            'dataset_hash' => $manifestDatasetHash,
-            'entry_count' => $manifestEntryCount,
-            'first_entry_id' => $manifestFirstEntryId,
-            'last_entry_id' => $manifestLastEntryId,
-            'chain_head' => $manifestChainHead,
-        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        $canonical = ExportSigner::canonicalPayload(
+            datasetHash: $manifestDatasetHash,
+            entryCount: $manifestEntryCount,
+            firstEntryId: $manifestFirstEntryId,
+            lastEntryId: $manifestLastEntryId,
+            chainHead: $manifestChainHead,
+            stream: $stream,
+        );
 
         if ($sigAlgorithm === null) {
             return ExportVerificationResult::failure(
@@ -162,11 +177,13 @@ readonly class ExportVerifier
             entryCount: $manifestEntryCount,
             datasetHash: $manifestDatasetHash,
             chainHead: $manifestChainHead,
+            stream: $stream,
         );
     }
 
     /**
-     * Verify dataset boundaries to prevent truncation attacks.
+     * Verify dataset boundaries to prevent truncation attacks, and that every
+     * entry belongs to the export's stream.
      *
      * @param  array<string, mixed>  $manifest
      * @return array{dataset_hash: string}|string
@@ -174,6 +191,7 @@ readonly class ExportVerifier
     protected function inspectEntries(
         string $entriesPath,
         array $manifest,
+        string $stream = StreamName::DEFAULT,
     ): array|string {
         if (! is_file($entriesPath) || ! is_readable($entriesPath)) {
             return VerificationFailure::EntriesUnreadable->value;
@@ -186,7 +204,7 @@ readonly class ExportVerifier
         }
 
         $hashContext = hash_init('sha256');
-        $previousChain = ChainHasher::GENESIS;
+        $previousChain = ChainHasher::genesis($stream);
 
         $first = null;
         $last = null;
@@ -259,6 +277,16 @@ readonly class ExportVerifier
                 fclose($handle);
 
                 return VerificationFailure::PayloadHashMismatch->value;
+            }
+
+            // A non-default stream's name is in the hashed payload, the default
+            // stream's payload has none: an entry of another stream is refused.
+            $payloadStream = $payload['stream'] ?? StreamName::DEFAULT;
+
+            if ($payloadStream !== $stream) {
+                fclose($handle);
+
+                return VerificationFailure::StreamMismatch->value;
             }
 
             if ($count === 0) {

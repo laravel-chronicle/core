@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Chronicle\Console\Commands;
 
+use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Exports\ExportManager;
+use Chronicle\Streams\StreamName;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -17,7 +19,8 @@ final class ExportCommand extends Command
      * The command signature.
      */
     protected $signature = 'chronicle:export
-        {path : Directory where the export will be written}';
+        {path : Directory where the export will be written}
+        {--stream= : Export this stream instead of the default one}';
 
     /**
      * The command description.
@@ -32,11 +35,25 @@ final class ExportCommand extends Command
         /** @var string $path */
         $path = $this->argument('path');
 
-        $this->info('Exporting Chronicle dataset...');
+        /** @var string|null $streamOption */
+        $streamOption = $this->option('stream');
+
+        try {
+            $stream = StreamName::normalize($streamOption);
+        } catch (InvalidStreamException $e) {
+            $this->error('Export failed.');
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
+
+        $this->info(StreamName::isDefault($stream)
+            ? 'Exporting Chronicle dataset...'
+            : "Exporting Chronicle dataset for stream [$stream]...");
         $this->newLine();
 
         try {
-            $result = $exports->export($path);
+            $result = $exports->export($path, $stream);
         } catch (Throwable $e) {
             $this->error('Export failed.');
             $this->error($e->getMessage());
@@ -46,6 +63,10 @@ final class ExportCommand extends Command
 
         $this->info('Export completed successfully.');
         $this->newLine();
+
+        if (! StreamName::isDefault($stream)) {
+            $this->line("Stream: <info>$stream</info>");
+        }
 
         $this->line("Entries exported: <info>$result->entryCount</info>");
         $this->line("Dataset hash: <comment>$result->datasetHash</comment>");

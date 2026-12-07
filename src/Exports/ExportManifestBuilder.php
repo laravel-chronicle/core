@@ -6,6 +6,7 @@ namespace Chronicle\Exports;
 
 use Chronicle\Contracts\SigningProvider;
 use Chronicle\Exceptions\ExportWriteException;
+use Chronicle\Streams\StreamName;
 use JsonException;
 
 /**
@@ -31,9 +32,11 @@ final class ExportManifestBuilder
         string $datasetHash,
         ?string $firstEntryId,
         ?string $lastEntryId,
+        string $stream = StreamName::DEFAULT,
     ): array {
         return [
             'version' => '1.0',
+            'stream' => $stream,
             'generated_at' => now()->toIso8601String(),
             'entry_count' => $entryCount,
             'first_entry_id' => $firstEntryId,

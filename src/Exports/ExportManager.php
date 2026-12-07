@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Exports;
 
 use Chronicle\Exceptions\ExportWriteException;
+use Chronicle\Streams\StreamName;
 use JsonException;
 
 /**
@@ -30,10 +31,16 @@ class ExportManager
      * the export path is outside any publicly writable location and that no
      * concurrent export jobs target the same path.
      *
+     * Exports one stream: the whole ledger for the default stream. The export
+     * holds that stream's entries only, and records its name in the manifest and
+     * the signature.
+     *
      * @throws JsonException
      */
-    public function export(string $path): ExportResult
+    public function export(string $path, string $stream = StreamName::DEFAULT): ExportResult
     {
+        StreamName::validate($stream);
+
         if (! is_dir($path) && ! @mkdir($path, 0700, true) && ! is_dir($path)) {
             $error = error_get_last();
 
@@ -42,7 +49,7 @@ class ExportManager
 
         $entriesPath = $path.'/'.ExportFormat::ENTRIES;
 
-        $export = $this->entryExporter->export($entriesPath);
+        $export = $this->entryExporter->export($entriesPath, $stream);
 
         $datasetHash = $export->datasetHash;
 
@@ -52,6 +59,7 @@ class ExportManager
             datasetHash: $datasetHash,
             firstEntryId: $export->firstEntryId,
             lastEntryId: $export->lastEntryId,
+            stream: $stream,
         );
 
         $this->manifestBuilder->write($path.'/'.ExportFormat::MANIFEST, $manifest);
@@ -62,6 +70,7 @@ class ExportManager
             firstEntryId: $export->firstEntryId,
             lastEntryId: $export->lastEntryId,
             chainHead: $export->chainHead,
+            stream: $stream,
         );
 
         $this->signer->write($path.'/'.ExportFormat::SIGNATURE, $signature);
@@ -70,6 +79,7 @@ class ExportManager
             entryCount: $export->entryCount,
             datasetHash: $datasetHash,
             chainHead: $export->chainHead,
+            stream: $stream,
         );
     }
 }

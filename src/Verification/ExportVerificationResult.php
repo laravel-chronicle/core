@@ -19,13 +19,17 @@ final class ExportVerificationResult
 
     protected ?string $chainHead;
 
+    protected ?string $stream;
+
     protected function __construct(
         bool $valid,
         ?string $failure = null,
         ?int $entryCount = null,
         ?string $datasetHash = null,
-        ?string $chainHead = null
+        ?string $chainHead = null,
+        ?string $stream = null,
     ) {
+        $this->stream = $stream;
         $this->valid = $valid;
         $this->failure = $failure;
         $this->entryCount = $entryCount;
@@ -37,6 +41,7 @@ final class ExportVerificationResult
         int $entryCount,
         string $datasetHash,
         ?string $chainHead,
+        string $stream = 'default',
     ): ExportVerificationResult {
         return new ExportVerificationResult(
             valid: true,
@@ -44,6 +49,7 @@ final class ExportVerificationResult
             entryCount: $entryCount,
             datasetHash: $datasetHash,
             chainHead: $chainHead,
+            stream: $stream,
         );
     }
 
@@ -75,5 +81,13 @@ final class ExportVerificationResult
     public function chainHead(): ?string
     {
         return $this->chainHead;
+    }
+
+    /**
+     * The stream the verified export holds, null when verification failed.
+     */
+    public function stream(): ?string
+    {
+        return $this->stream;
     }
 }

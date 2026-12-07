@@ -8,12 +8,17 @@ use Carbon\CarbonInterface;
 use Chronicle\Exceptions\UnknownSigningKeyException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
+use Chronicle\Streams\StreamName;
 use Illuminate\Support\Carbon;
 use JsonException;
 use RuntimeException;
 
 /**
  * Generates a signed compliance report summarizing ledger integrity and coverage.
+ *
+ * A report covers one stream: the default stream, the whole ledger of an
+ * application without streams, unless another is given. The report of any
+ * other stream names it in the signed data.
  */
 class ComplianceReport
 {
@@ -27,13 +32,16 @@ class ComplianceReport
         string $path,
         ?CarbonInterface $from = null,
         ?CarbonInterface $to = null,
+        string $stream = StreamName::DEFAULT,
     ): ComplianceReportResult {
+        StreamName::validate($stream);
+
         $generatedAt = Carbon::now('UTC');
 
-        [$entryCount, $chainHead, $firstEntryId, $lastEntryId] = $this->collectStats($from, $to);
+        [$entryCount, $chainHead, $firstEntryId, $lastEntryId] = $this->collectStats($from, $to, $stream);
 
         $signedData = $this->canonicalReportData(
-            $generatedAt, $entryCount, $firstEntryId, $lastEntryId, $chainHead, $from, $to
+            $generatedAt, $entryCount, $firstEntryId, $lastEntryId, $chainHead, $from, $to, $stream
         );
         $reportHash = hash('sha256', $signedData);
 
@@ -58,6 +66,7 @@ class ComplianceReport
             generatedAt: $generatedAt,
             from: $fromCarbon,
             to: $toCarbon,
+            stream: $stream,
         );
 
         $result = new ComplianceReportResult(
@@ -71,6 +80,7 @@ class ComplianceReport
             from: $fromCarbon,
             to: $toCarbon,
             html: $html,
+            stream: $stream,
         );
 
         if (file_put_contents($path, $html) === false) {
@@ -98,9 +108,9 @@ class ComplianceReport
     /**
      * @return array{int, ?string, ?string, ?string}
      */
-    protected function collectStats(?CarbonInterface $from, ?CarbonInterface $to): array
+    protected function collectStats(?CarbonInterface $from, ?CarbonInterface $to, string $stream = StreamName::DEFAULT): array
     {
-        $query = Chronicle::newEntryQuery();
+        $query = Chronicle::newEntryQuery()->where('stream', $stream);
 
         if ($from !== null) {
             $query->where('created_at', '>=', $from);
@@ -137,6 +147,7 @@ class ComplianceReport
         ?string $chainHead,
         ?CarbonInterface $from,
         ?CarbonInterface $to,
+        string $stream = StreamName::DEFAULT,
     ): string {
         try {
             return json_encode([
@@ -147,6 +158,8 @@ class ComplianceReport
                 'chain_head' => $chainHead,
                 'from' => $from?->toIso8601String(),
                 'to' => $to?->toIso8601String(),
+                // The default stream's data is what reports always signed.
+                ...(StreamName::isDefault($stream) ? [] : ['stream' => $stream]),
             ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         } catch (JsonException $e) {
             throw new RuntimeException('Chronicle: failed to encode compliance report data.', 0, $e);
@@ -166,6 +179,7 @@ class ComplianceReport
         Carbon $generatedAt,
         ?Carbon $from,
         ?Carbon $to,
+        string $stream = StreamName::DEFAULT,
     ): string {
         $e = fn (int|string|null $value): string => htmlspecialchars((string) ($value ?? '-'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
@@ -174,6 +188,10 @@ class ComplianceReport
             : 'All entries';
 
         $chainHeadHtml = $chainHead !== null ? $e($chainHead) : '<em>empty ledger</em>';
+
+        $streamRow = StreamName::isDefault($stream)
+            ? ''
+            : "\n        <tr><th class=\"label\">Stream</th><td>{$e($stream)}</td></tr>";
 
         return <<<HTML
     <!DOCTYPE html>
@@ -200,7 +218,7 @@ class ComplianceReport
       <h1>Chronicle Compliance Report</h1>
       <table>
         <tr><th class="label">Generated</th><td>{$e($generatedAt->toIso8601String())}</td></tr>
-        <tr><th class="label">Period</th><td>$period</td></tr>
+        <tr><th class="label">Period</th><td>$period</td></tr>$streamRow
         <tr><th class="label">Entry count</th><td>{$e($entryCount)}</td></tr>
         <tr><th class="label">Chain head</th><td>$chainHeadHtml</td></tr>
         <tr><th class="label">First entry</th><td>{$e($firstEntryId)}</td></tr>
