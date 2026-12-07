@@ -166,6 +166,7 @@ return [
         'verification_runs' => env('CHRONICLE_TABLE_VERIFICATION_RUNS', 'chronicle_verification_runs'),
         'subject_keys' => env('CHRONICLE_TABLE_SUBJECT_KEYS', 'chronicle_subject_keys'),
         'legal_holds' => env('CHRONICLE_TABLE_LEGAL_HOLDS', 'chronicle_legal_holds'),
+        'streams' => env('CHRONICLE_TABLE_STREAMS', 'chronicle_streams'),
     ],
 
     /*

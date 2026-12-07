@@ -159,16 +159,23 @@ class ChronicleManager
     }
 
     /**
-     * The names of every stream that has entries, the default stream included
-     * when it has any, in alphabetical order.
+     * The names of every stream that has been written to, the default stream
+     * included once it has been, in alphabetical order.
+     *
+     * Read from the stream registry, not from the entries, so it costs the same
+     * on a ledger of a billion entries. A stream stays listed after pruning
+     * removed all its entries: it still has its checkpoints and its history.
      *
      * @return list<string>
      */
     public function streams(): array
     {
+        /** @var string|null $connection */
+        $connection = Config::get('chronicle.connection');
+
         $names = [];
 
-        foreach ($this->newEntryQuery()->toBase()->groupBy('stream')->orderBy('stream')->pluck('stream') as $name) {
+        foreach (DB::connection($connection)->table(Config::string('chronicle.tables.streams', 'chronicle_streams'))->orderBy('stream')->pluck('stream') as $name) {
             if (is_string($name)) {
                 $names[] = $name;
             }

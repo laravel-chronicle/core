@@ -26,7 +26,7 @@ final class CreateCheckpointCommand extends Command
     protected $signature = 'chronicle:checkpoint
         {--anchor : Anchor the new checkpoint synchronously}
         {--stream= : Checkpoint this stream instead of the default one}
-        {--all-streams : Checkpoint every stream that has entries}';
+        {--all-streams : Checkpoint every stream}';
 
     /**
      * Command description.
@@ -60,7 +60,7 @@ final class CreateCheckpointCommand extends Command
         }
 
         if ($streams === []) {
-            $this->warn('No streams have entries yet; nothing to checkpoint.');
+            $this->warn('No streams yet; nothing to checkpoint.');
 
             return self::SUCCESS;
         }
@@ -68,6 +68,13 @@ final class CreateCheckpointCommand extends Command
         $exit = self::SUCCESS;
 
         foreach ($streams as $name) {
+            // A registered stream whose entries were all pruned has no head to anchor.
+            if ($this->option('all-streams') && ! Chronicle::newEntryQuery()->where('stream', $name)->exists()) {
+                $this->line("Skipping stream [$name]: it has no entries.");
+
+                continue;
+            }
+
             if (! $this->checkpointStream($creator, $name, labelled: count($streams) > 1 || $this->option('all-streams'))) {
                 $exit = self::FAILURE;
             }

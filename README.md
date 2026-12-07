@@ -234,7 +234,7 @@ app(ComplianceReport::class)->generate($path, stream: 'tenant:12:live');
 Chronicle::stream('tenant:12:live')->query()->action('invoice.sent')->get();   // or Chronicle::query()->inStream(...)
 Entry::query()->inStream('tenant:12:live');
 LedgerStats::compute(stream: 'tenant:12:live');
-Chronicle::streams();                                                    // every stream that has entries
+Chronicle::streams();                                                    // every stream written to, from the registry
 ```
 
 A tenant's export holds only that stream's entries. Its manifest records the stream, and the export
@@ -274,13 +274,18 @@ Appends are serialised per stream, not per ledger.
   default stream keeps the single-key lock it always had; other streams use the two-key form, which
   PostgreSQL keeps in a separate key space. Two streams only share a lock when both 32-bit hashes
   collide, which makes them take turns and is otherwise harmless.
-- **MySQL, MariaDB and SQLite** lock the head row of the stream (`ORDER BY sequence DESC ... FOR
-  UPDATE` within `stream = ?`), so only writers of the same stream queue. One caveat, which a single
-  chain already had on an empty ledger: on InnoDB the *first* entry of a stream has no row to lock,
-  only an index gap, and two writers appending first entries to streams that sort next to each other
-  can wait on each other's gap lock or, rarely, deadlock. A deadlock rolls the write back and it is
-  tried again. Write each stream's first entry (a `stream.opened` entry, say) when you provision
-  the tenant, and the situation does not arise in normal operation.
+- **MySQL, MariaDB and SQLite** lock the stream's row in the stream registry (`chronicle_streams`,
+  one row per stream), then read the head of the stream with a row lock, so only writers of the
+  same stream queue, and they queue on one row instead of deadlocking in the index of the entries.
+  The first write to a stream upserts its registry row, so a new stream has a row to lock rather
+  than an index gap: writers of streams that sort next to each other no longer wait on each other
+  or deadlock; a tenant needs no provisioning.
+  The row lock is taken inside the statement that reads the head, so a write costs no more
+  statements than before once the process has seen the stream.
+- The registry also answers `Chronicle::streams()`, `--all-streams` and the like with a read of
+  the streams, not a scan of every entry. A stream stays in it after `chronicle:prune` removed all
+  its entries (it keeps its checkpoints and its history); `chronicle:checkpoint --all-streams`
+  skips such a stream.
 - **The queued driver** dispatches each stream under its own SQS message group: the configured
   `queue.message_group`, `:` and the stream name (`chronicle:tenant:12:live`). Streams are ordered
   independently and persisted in parallel; each stream is still strictly in order. The default
@@ -300,6 +305,16 @@ Publish and run the new migration (`php artisan chronicle:install --migrate`, or
   the old one is dropped (`CREATE UNIQUE INDEX CONCURRENTLY` on PostgreSQL), and indexes checkpoints
   by `(stream, created_at)`;
 - re-hashes nothing, so every entry, checkpoint, anchor and export written before keeps verifying.
+
+A further migration, `create_chronicle_streams_table`, creates the stream registry and fills it
+from the streams of the entries and checkpoints that exist (`default` included), dated by their
+oldest row; running it again is harmless. Run it with the first: the write path inserts into the
+registry, so a deployment that has the new code but not the table fails its writes.
+Writers still running the previous code during a rolling deploy remain safe: on PostgreSQL the
+advisory lock of the default stream is unchanged, and on MySQL the head lock they take is still
+taken by the new code too. They do not register a stream, so a *named* stream first written by
+such a writer after the migration ran is missing from `Chronicle::streams()` until it is written
+to by the new code on MySQL, or until the registry migration is run again on PostgreSQL.
 
 Deploy the migration and the new package version together: code that predates streams does not
 know about the per-stream index. `down()` restores the single-chain schema, but refuses while any

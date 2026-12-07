@@ -12,6 +12,7 @@ use Chronicle\Hashing\ChainHasher;
 use Chronicle\Streams\StreamName;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use LogicException;
@@ -52,6 +53,15 @@ final class ChainHashEntry implements EntryProcessor
      */
     private const LOCK_KEY = "(select case when n.nspname = 'public' then c.relname else n.nspname || '.' || c.relname end from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = ?::regclass)";
 
+    private const REMEMBERED_STREAMS = 10_000;
+
+    /**
+     * Streams whose registry row this process has seen committed.
+     *
+     * @var array<string, true>
+     */
+    private static array $registered = [];
+
     protected ChainHasher $hasher;
 
     public function __construct(ChainHasher $hasher)
@@ -78,14 +88,15 @@ final class ChainHashEntry implements EntryProcessor
             ['sql' => $sql, 'bindings' => $bindings] = self::advisoryLock($db, $stream);
 
             $db->select($sql, $bindings);
-        }
 
-        /** @var Entry|null $head */
-        $head = Chronicle::newEntryQuery()
-            ->where('stream', $stream)
-            ->orderByDesc('sequence')
-            ->lockForUpdate()
-            ->first(['sequence', 'chain_hash']);
+            $head = $this->lockedHead($stream);
+
+            if ($head === null) {
+                self::registerStream($db, $stream);
+            }
+        } else {
+            $head = $this->headBehindRegistryRow($db, $stream);
+        }
 
         $previous = $head->chain_hash ?? ChainHasher::genesis($stream);
         $sequence = ($head->sequence ?? 0) + 1;
@@ -102,6 +113,137 @@ final class ChainHashEntry implements EntryProcessor
         $entry->setSequence($sequence);
 
         return $entry;
+    }
+
+    /**
+     * The stream's head, read with a row lock.
+     */
+    protected function lockedHead(string $stream): ?Entry
+    {
+        /** @var Entry|null $head */
+        $head = Chronicle::newEntryQuery()
+            ->where('stream', $stream)
+            ->orderByDesc('sequence')
+            ->lockForUpdate()
+            ->first(['sequence', 'chain_hash']);
+
+        return $head;
+    }
+
+    /**
+     * Lock the stream on MySQL, MariaDB and SQLite, and read its head.
+     *
+     * A stream this process has registered is read in one statement that
+     * joins its registry row to its entries, so the row lock comes first and
+     * the head follows, at the cost of the single locking read of old. Writers
+     * of one stream queue on the registry row, in the same order every time,
+     * instead of meeting in the index of the entries.
+     *
+     * Any other stream, and a known one that reads no head, upserts its
+     * registry row first: that takes the row lock, and adds the row when the
+     * stream is new. A new stream then has a row to lock rather than an index
+     * gap, so writers of adjacent new streams never wait on each other, and
+     * the writer that added the row and sees no entry has no head to lock.
+     */
+    protected function headBehindRegistryRow(Connection $db, string $stream): ?Entry
+    {
+        $key = self::registryKey($db, $stream);
+
+        if (isset(self::$registered[$key])) {
+            $head = $this->lockedHeadWithRegistryRow($db, $stream);
+
+            if ($head !== null) {
+                return $head;
+            }
+
+            unset(self::$registered[$key]);
+        }
+
+        $added = self::lockStream($db, $stream);
+
+        $db->afterCommit(static function () use ($key): void {
+            self::remember($key);
+        });
+
+        return $added && ! Chronicle::newEntryQuery()->where('stream', $stream)->exists()
+            ? null
+            : $this->lockedHead($stream);
+    }
+
+    protected function lockedHeadWithRegistryRow(Connection $db, string $stream): ?Entry
+    {
+        $query = Chronicle::newEntryQuery();
+        $entries = $query->getModel()->getTable();
+        $streams = self::streamsTable();
+
+        /** @var Entry|null $head */
+        $head = $query
+            ->join($streams, "{$streams}.stream", '=', "{$entries}.stream")
+            ->where("{$streams}.stream", $stream)
+            ->orderByDesc("{$entries}.sequence")
+            ->lockForUpdate()
+            ->first(["{$entries}.sequence", "{$entries}.chain_hash"]);
+
+        return $head;
+    }
+
+    protected static function registryKey(Connection $db, string $stream): string
+    {
+        return $db->getName().'|'.self::streamsTable().'|'.$stream;
+    }
+
+    /**
+     * Remember that a stream's registry row was committed, so its next write
+     * takes the single-statement path. Forgotten at a cap, as a worker may see
+     * any number of streams.
+     */
+    public static function remember(string $key): void
+    {
+        if (count(self::$registered) >= self::REMEMBERED_STREAMS) {
+            self::$registered = [];
+        }
+
+        self::$registered[$key] = true;
+    }
+
+    public static function forgetRegisteredStreams(): void
+    {
+        self::$registered = [];
+    }
+
+    /**
+     * Record the stream in the registry unless it is there. True when this call
+     * added it: the stream was not written to before.
+     *
+     * The insert ignores a duplicate and reads nothing first: on MySQL a
+     * locking read of a name that is not there takes a gap lock, which two new
+     * streams would then wait on each other for.
+     */
+    public static function registerStream(ConnectionInterface $db, string $stream): bool
+    {
+        return $db->table(self::streamsTable())
+            ->insertOrIgnore(['stream' => $stream, 'created_at' => Carbon::now('UTC')]) === 1;
+    }
+
+    /**
+     * Register the stream and lock its registry row until the transaction ends,
+     * in one statement (an upsert that changes nothing). True when the row was
+     * added, or - on a connection that counts matched rows - when it may have
+     * been: the caller checks the entries before trusting it.
+     *
+     * One statement, not an insert that ignores a duplicate and then a locking
+     * read: the ignored duplicate holds a shared lock, and two writers of one
+     * stream upgrading it would deadlock.
+     */
+    public static function lockStream(ConnectionInterface $db, string $stream): bool
+    {
+        return $db->table(self::streamsTable())
+            ->upsert([['stream' => $stream, 'created_at' => Carbon::now('UTC')]], ['stream'], ['stream']) === 1;
+    }
+
+    protected static function streamsTable(): string
+    {
+        return Config::string('chronicle.tables.streams', 'chronicle_streams');
     }
 
     /**

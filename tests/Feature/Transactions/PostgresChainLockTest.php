@@ -216,6 +216,7 @@ it('does not wait for the ledger in another schema of the same database', functi
     $db = DB::connection('chronicle_testing');
     $entries = config()->string('chronicle.tables.entries', 'chronicle_entries');
     $keys = config()->string('chronicle.tables.subject_keys', 'chronicle_subject_keys');
+    $streams = config()->string('chronicle.tables.streams', 'chronicle_streams');
 
     // A tenant ledger with the same table names, in a schema of its own.
     $db->statement('create schema chronicle_tenant');
@@ -223,6 +224,7 @@ it('does not wait for the ledger in another schema of the same database', functi
     try {
         $db->statement("create table chronicle_tenant.{$entries} (like public.{$entries} including all)");
         $db->statement("create table chronicle_tenant.{$keys} (like public.{$keys} including all)");
+        $db->statement("create table chronicle_tenant.{$streams} (like public.{$streams} including all)");
 
         config(['database.connections.chronicle_tenant' => [
             ...config('database.connections.chronicle_testing'),
@@ -265,12 +267,14 @@ it('does not make a stream wait for the stream of the same name in another schem
     $db = DB::connection('chronicle_testing');
     $entries = config()->string('chronicle.tables.entries', 'chronicle_entries');
     $keys = config()->string('chronicle.tables.subject_keys', 'chronicle_subject_keys');
+    $streams = config()->string('chronicle.tables.streams', 'chronicle_streams');
 
     $db->statement('create schema chronicle_tenant');
 
     try {
         $db->statement("create table chronicle_tenant.{$entries} (like public.{$entries} including all)");
         $db->statement("create table chronicle_tenant.{$keys} (like public.{$keys} including all)");
+        $db->statement("create table chronicle_tenant.{$streams} (like public.{$streams} including all)");
 
         config(['database.connections.chronicle_tenant' => [
             ...config('database.connections.chronicle_testing'),
