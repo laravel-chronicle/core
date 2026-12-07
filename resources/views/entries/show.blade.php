@@ -36,6 +36,9 @@
                 <dl class="chr-kv">
                     <dt>Payload hash</dt> <dd class="chr-hash">{{ $entry->payload_hash }}</dd>
                     <dt>Chain hash</dt>   <dd class="chr-hash">{{ $entry->chain_hash }}</dd>
+                    @if(($entry->stream ?? 'default') !== 'default')
+                        <dt>Stream</dt>       <dd class="chr-hash">{{ $entry->stream }}</dd>
+                    @endif
                     @if($checkpoint)
                         <dt>Checkpoint</dt>   <dd class="chr-hash">{{ $checkpoint->id }}</dd>
                         <dt>Signed</dt>       <dd>{{ $checkpoint->algorithm }} · key {{ $checkpoint->key_id }}</dd>

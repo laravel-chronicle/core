@@ -239,3 +239,17 @@ it('keeps the default stream report free of any stream', function () {
     expect($html)->not->toContain('&quot;stream&quot;')
         ->and($html)->not->toContain('<th class="label">Stream</th>');
 });
+
+it('shows stats per stream', function () {
+    recordInStream('default');
+    writeTwoTenants();
+    recordInStream('tenant:2', 'b.extra');
+
+    $this->artisan('chronicle:stats', ['--stream' => 'tenant:2', '--json' => true])
+        ->expectsOutputToContain('"total_entries": 4')
+        ->assertExitCode(0);
+
+    $this->artisan('chronicle:stats', ['--json' => true, '--by-stream' => true])
+        ->expectsOutputToContain('"tenant:2": 4')
+        ->assertExitCode(0);
+});

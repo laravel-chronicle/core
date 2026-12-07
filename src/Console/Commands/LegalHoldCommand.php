@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Chronicle\Console\Commands;
 
+use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Lifecycle\LegalHold;
+use Chronicle\Streams\StreamName;
 use Illuminate\Console\Command;
 
 /**
@@ -17,7 +19,8 @@ final class LegalHoldCommand extends Command
         {type : Subject type}
         {id : Subject id}
         {--reason= : Reason for the hold}
-        {--by= : Who placed the hold}';
+        {--by= : Who placed the hold}
+        {--stream= : Limit the hold to this stream (default: every stream)}';
 
     protected $description = 'Place or release a legal hold on a subject (blocks erasure/pruning)';
 
@@ -35,27 +38,40 @@ final class LegalHoldCommand extends Command
         /** @var string|null $by */
         $by = $this->option('by');
 
+        /** @var string|null $stream */
+        $stream = $this->option('stream');
+
+        if ($stream !== null) {
+            try {
+                StreamName::validate($stream);
+            } catch (InvalidStreamException $e) {
+                $this->error($e->getMessage());
+
+                return self::FAILURE;
+            }
+        }
+
         return match ($action) {
-            'place' => $this->place($type, $id, $reason, $by),
-            'release' => $this->release($type, $id),
+            'place' => $this->place($type, $id, $reason, $by, $stream),
+            'release' => $this->release($type, $id, $stream),
             default => $this->unknown($action),
         };
     }
 
-    protected function place(string $type, string $id, ?string $reason, ?string $by): int
+    protected function place(string $type, string $id, ?string $reason, ?string $by, ?string $stream): int
     {
-        LegalHold::place($type, $id, $reason, $by);
-        $this->info("Legal hold placed on [$type:$id].");
+        LegalHold::place($type, $id, $reason, $by, $stream);
+        $this->info("Legal hold placed on [$type:$id]".($stream !== null ? " in stream [$stream]." : '.'));
 
         return self::SUCCESS;
     }
 
-    protected function release(string $type, string $id): int
+    protected function release(string $type, string $id, ?string $stream): int
     {
-        $released = LegalHold::release($type, $id);
+        $released = LegalHold::release($type, $id, $stream);
         $this->info($released > 0
-            ? "Legal hold released on [$type:$id]."
-            : "No active legal hold on [$type:$id].");
+            ? "Legal hold released on [$type:$id]".($stream !== null ? " in stream [$stream]." : '.')
+            : "No active legal hold on [$type:$id]".($stream !== null ? " in stream [$stream]." : '.'));
 
         return self::SUCCESS;
     }

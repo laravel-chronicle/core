@@ -370,6 +370,9 @@ class ChronicleManager
      * The proof is recorded AFTER the DEK is destroyed, so EncryptPayload
      * leaves it cleartext (see the erased-subject skip) and it stays readable.
      *
+     * Erasure is global: the subject's key is destroyed for every stream. The
+     * proof is appended to $stream, or to the stream the resolver picks.
+     *
      * @throws Throwable
      */
     public function eraseSubject(
@@ -378,6 +381,7 @@ class ChronicleManager
         ?string $requester = null,
         ?string $reason = null,
         bool $legalHoldOverride = false,
+        ?string $stream = null,
     ): bool {
         $keys = app(SubjectKeyManager::class);
 
@@ -407,6 +411,7 @@ class ChronicleManager
             'tags' => [],
             'correlation_id' => $this->currentCorrelation(),
             'created_at' => Carbon::now('UTC'),
+            ...($stream !== null ? ['stream' => $stream] : []),
         ]);
 
         return true;

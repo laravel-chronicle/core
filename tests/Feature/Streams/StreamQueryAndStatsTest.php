@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Entry\Entry;
 use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
+use Chronicle\Query\LedgerStats;
 use Chronicle\Reports\ComplianceReport;
 
 beforeEach(function () {
@@ -31,6 +33,26 @@ it('restricts the entry model with a scope', function () {
 it('refuses an invalid stream name in a query', function () {
     Chronicle::query()->inStream('bad name');
 })->throws(InvalidStreamException::class);
+
+it('computes stats across every stream, or for one', function () {
+    app(CheckpointCreator::class)->create('tenant:1');
+    app(CheckpointCreator::class)->create('tenant:2');
+
+    $all = LedgerStats::compute();
+    $one = LedgerStats::compute(stream: 'tenant:1');
+    $none = LedgerStats::compute(stream: 'tenant:9');
+
+    expect($all->totalEntries())->toBe(4)
+        ->and($all->checkpointCount())->toBe(2)
+        ->and($one->totalEntries())->toBe(2)
+        ->and($one->checkpointCount())->toBe(1)
+        ->and(collect($one->topActions())->pluck('action')->sort()->values()->all())->toBe(['a.one', 'a.two'])
+        ->and($none->isEmpty())->toBeTrue();
+});
+
+it('counts entries per stream', function () {
+    expect(LedgerStats::countsByStream())->toBe(['tenant:1' => 2, 'default' => 1, 'tenant:2' => 1]);
+});
 
 it('reports on one stream and signs its name', function () {
     $path = storage_path('chronicle-test-report-'.uniqid().'.html');

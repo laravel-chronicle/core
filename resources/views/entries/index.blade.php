@@ -10,6 +10,8 @@
         <form method="GET" action="{{ route('chronicle.entries.index') }}" class="chr-filter-bar chr-card" style="padding:0.75rem;">
             <input type="text" name="action" placeholder="Action (e.g. invoice.sent)"
                    value="{{ $filters['action'] ?? '' }}" style="min-width:200px;">
+            <input type="text" name="stream" placeholder="Stream"
+                   value="{{ $filters['stream'] ?? '' }}">
             <input type="text" name="actor_id" placeholder="Actor ID"
                    value="{{ $filters['actor_id'] ?? '' }}">
             <input type="text" name="subject_type" placeholder="Subject type"

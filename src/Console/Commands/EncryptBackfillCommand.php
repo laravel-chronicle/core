@@ -7,6 +7,9 @@ namespace Chronicle\Console\Commands;
 use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Encryption\BackfillReport;
 use Chronicle\Encryption\EncryptBackfiller;
+use Chronicle\Exceptions\InvalidStreamException;
+use Chronicle\Facades\Chronicle;
+use Chronicle\Streams\StreamName;
 use Illuminate\Console\Command;
 use Illuminate\Console\ConfirmableTrait;
 use Illuminate\Support\Facades\Config;
@@ -27,6 +30,8 @@ final class EncryptBackfillCommand extends Command
 
     protected $signature = 'chronicle:encrypt-backfill
         {--from= : Entry ULID to start the re-baseline from (default: genesis)}
+        {--stream= : Re-baseline this stream instead of the default one}
+        {--all-streams : Re-baseline every stream, each as its own chain}
         {--chunk=500 : Entries loaded per batch}
         {--dry-run : Report scope without writing}
         {--force : Skip confirmation; required to run in production}';
@@ -48,6 +53,24 @@ final class EncryptBackfillCommand extends Command
 
         /** @var string|null $from */
         $from = $this->option('from');
+        /** @var string|null $streamOption */
+        $streamOption = $this->option('stream');
+
+        if ($this->option('all-streams') && ($streamOption !== null || $from !== null)) {
+            $this->error('--all-streams cannot be combined with --stream or --from.');
+
+            return self::FAILURE;
+        }
+
+        try {
+            $streams = $this->option('all-streams')
+                ? (Chronicle::streams() ?: [StreamName::DEFAULT])
+                : [StreamName::normalize($streamOption)];
+        } catch (InvalidStreamException $e) {
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
         /** @var string $chunkOption */
         $chunkOption = $this->option('chunk');
         $chunk = max(1, (int) $chunkOption);
@@ -75,33 +98,39 @@ final class EncryptBackfillCommand extends Command
         $conn = Config::get('chronicle.connection');
         $conn = is_string($conn) ? $conn : null;
 
-        if ($dryRun) {
-            $report = $backfiller->run($from, $chunk, true);
-            $this->report($report);
-
-            return self::SUCCESS;
-        }
-
-        /** @var BackfillReport $report */
-        $report = DB::connection($conn)->transaction(function () use ($backfiller, $checkpoints, $from, $chunk) {
-            $report = $backfiller->run($from, $chunk, false);
-
-            if ($report->changed) {
-                $checkpoint = $checkpoints->create();
-
-                Log::warning('chronicle:encrypt-backfill re-baselined the ledger', [
-                    'scanned' => $report->scanned,
-                    'encrypted' => $report->encrypted,
-                    'relinked' => $report->relinked,
-                    'head_chain_hash' => $report->headChainHash,
-                    'checkpoint_id' => $checkpoint->id,
-                ]);
+        foreach ($streams as $stream) {
+            if (count($streams) > 1 || ! StreamName::isDefault($stream)) {
+                $this->line("<comment>Stream [$stream]</comment>");
             }
 
-            return $report;
-        });
+            if ($dryRun) {
+                $this->report($backfiller->run($from, $chunk, true, $stream));
 
-        $this->report($report);
+                continue;
+            }
+
+            /** @var BackfillReport $report */
+            $report = DB::connection($conn)->transaction(function () use ($backfiller, $checkpoints, $from, $chunk, $stream) {
+                $report = $backfiller->run($from, $chunk, false, $stream);
+
+                if ($report->changed) {
+                    $checkpoint = $checkpoints->create($stream);
+
+                    Log::warning('chronicle:encrypt-backfill re-baselined the ledger', [
+                        'stream' => $stream,
+                        'scanned' => $report->scanned,
+                        'encrypted' => $report->encrypted,
+                        'relinked' => $report->relinked,
+                        'head_chain_hash' => $report->headChainHash,
+                        'checkpoint_id' => $checkpoint->id,
+                    ]);
+                }
+
+                return $report;
+            });
+
+            $this->report($report);
+        }
 
         return self::SUCCESS;
     }
