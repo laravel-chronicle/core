@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Chronicle\Storage;
 
+use Chronicle\Streams\StreamName;
 use JsonException;
 
 /**
@@ -29,6 +30,7 @@ trait SerializesEntryAttributes
             'payload' => json_encode($entry['payload'], JSON_THROW_ON_ERROR),
             'payload_hash' => $entry['payload_hash'],
             'chain_hash' => $entry['chain_hash'],
+            'stream' => $entry['stream'] ?? StreamName::DEFAULT,
             'sequence' => $entry['sequence'] ?? null,
             'metadata' => json_encode($entry['metadata'], JSON_THROW_ON_ERROR),
             'context' => json_encode($entry['context'], JSON_THROW_ON_ERROR),

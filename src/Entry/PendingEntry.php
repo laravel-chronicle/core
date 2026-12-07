@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Chronicle\Entry;
 
+use Chronicle\Streams\StreamName;
+
 /**
  * Represents an audit entry currently being processed
  * through the Chronicle pipeline.
@@ -73,6 +75,17 @@ final class PendingEntry
     public function attribute(string $key, mixed $default = null): mixed
     {
         return $this->attributes[$key] ?? $default;
+    }
+
+    /**
+     * The stream this entry is appended to. Entries of the default stream
+     * carry no `stream` attribute, so their hashed payload is unchanged.
+     */
+    public function stream(): string
+    {
+        $stream = $this->attributes['stream'] ?? null;
+
+        return is_string($stream) && $stream !== '' ? $stream : StreamName::DEFAULT;
     }
 
     /**
@@ -170,6 +183,7 @@ final class PendingEntry
             'payload' => $this->payload,
             'payload_hash' => $this->payloadHash,
             'chain_hash' => $this->chainHash,
+            'stream' => $this->stream(),
             'sequence' => $this->sequence,
             'checkpoint_id' => $this->checkpointId,
         ]);

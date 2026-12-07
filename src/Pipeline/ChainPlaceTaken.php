@@ -15,8 +15,9 @@ use PDOException;
  *
  * Only the database's own error text is read, never the SQL or its bindings,
  * which carry the entry's payload. PostgreSQL, MySQL, MariaDB and SQL Server
- * name the violated index (`{table}_sequence_unique`, `{table}_chain_hash_unique`,
- * as the entries migration creates them); SQLite names the column instead
+ * name the violated index (`{table}_stream_sequence_unique`,
+ * `{table}_sequence_unique` on a ledger not yet migrated to streams, or
+ * `{table}_chain_hash_unique`, as the entries migrations create them); SQLite names the column instead
  * (`{table}.sequence`). Any other unique violation - a duplicate entry `id`, a
  * custom store driver, a listener's own index - is not a lost place.
  *
@@ -71,6 +72,8 @@ final class ChainPlaceTaken
                 $markers[] = "{$name}_{$column}_unique";
                 $markers[] = "{$name}.{$column}";
             }
+
+            $markers[] = "{$name}_stream_sequence_unique";
         }
 
         return $markers;

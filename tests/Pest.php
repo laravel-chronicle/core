@@ -71,6 +71,15 @@ function makeAnchorCheckpoint(): Checkpoint
     return app(CheckpointCreator::class)->create();
 }
 
+/**
+ * Record one entry in a named stream. The caller must enable the eloquent
+ * driver first (e.g. $this->useEloquentDriver()).
+ */
+function recordInStream(string $stream, string $action = 'stream.event', string $subject = 'ledger'): void
+{
+    Chronicle::stream($stream)->record()->actor('system')->action($action)->subject(ref($subject))->commit();
+}
+
 function makePolicyPending(): PendingEntry
 {
     return new PendingEntry([

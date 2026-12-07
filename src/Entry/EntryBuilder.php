@@ -6,9 +6,11 @@ namespace Chronicle\Entry;
 
 use Chronicle\ChronicleManager;
 use Chronicle\Contracts\ReferenceResolver;
+use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Exceptions\MissingActionException;
 use Chronicle\Exceptions\MissingActorException;
 use Chronicle\Exceptions\MissingSubjectException;
+use Chronicle\Streams\StreamName;
 use Chronicle\Support\Reference;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -112,6 +114,12 @@ final class EntryBuilder
      * Correlation identifier used to group related entries.
      */
     protected ?string $correlationId = null;
+
+    /**
+     * The stream the entry is appended to. Null leaves the choice to the
+     * configured stream resolver, and to the default stream without one.
+     */
+    protected ?string $stream = null;
 
     /** @var string[] */
     protected array $ignoredDiffFields = [
@@ -287,6 +295,21 @@ final class EntryBuilder
     }
 
     /**
+     * Append the entry to a named stream, an independent hash chain.
+     *
+     * Overrides the configured stream resolver. Passing 'default' appends to
+     * the default stream, the chain of ledgers written before streams existed.
+     *
+     * @throws InvalidStreamException
+     */
+    public function stream(string $stream): EntryBuilder
+    {
+        $this->stream = StreamName::validate($stream);
+
+        return $this;
+    }
+
+    /**
      * Generate a diff from an Eloquent model's dirty attributes.
      */
     public function modelDiff(Model $model): EntryBuilder
@@ -359,7 +382,7 @@ final class EntryBuilder
             $this->correlationId = $this->manager->currentCorrelation();
         }
 
-        return [
+        $entry = [
             'id' => (string) Str::ulid(),
             'actor_type' => $actor->type,
             'actor_id' => $actor->id,
@@ -373,6 +396,12 @@ final class EntryBuilder
             'correlation_id' => $this->correlationId,
             'created_at' => Carbon::now('UTC'),
         ];
+
+        if ($this->stream !== null) {
+            $entry['stream'] = $this->stream;
+        }
+
+        return $entry;
     }
 
     protected function resolveActor(): Reference

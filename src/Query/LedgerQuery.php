@@ -6,6 +6,8 @@ namespace Chronicle\Query;
 
 use Carbon\CarbonInterface;
 use Chronicle\Entry\Entry;
+use Chronicle\Exceptions\InvalidStreamException;
+use Chronicle\Streams\StreamName;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Pagination\CursorPaginator;
@@ -29,6 +31,21 @@ final class LedgerQuery
         protected Builder $query,
     ) {
         //
+    }
+
+    /**
+     * Restrict the query to one stream (hash chain).
+     *
+     * Without it a query spans every stream. Named inStream() because
+     * stream() already means "iterate lazily".
+     *
+     * @throws InvalidStreamException
+     */
+    public function inStream(string $stream): static
+    {
+        $this->query->where('stream', StreamName::validate($stream));
+
+        return $this;
     }
 
     /**

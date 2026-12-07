@@ -1,0 +1,10 @@
+{
+    "version": "1.0",
+    "generated_at": "2026-12-07T17:15:58+00:00",
+    "entry_count": 6,
+    "first_entry_id": "01M98R2M1JEHDWVK8ZFXAVVJ8K",
+    "last_entry_id": "01M98R2M232313FP40F77SQCKZ",
+    "chain_head": "ba2d3ff5116b80f88f9b829d339de463a13bb594a312b79aa8ff455b17e1a1af",
+    "dataset_hash": "c02e68ed3362a8d6202d1715c378d6844aa12ccd74cb84772de909f925322069",
+    "algorithm": "ed25519"
+}

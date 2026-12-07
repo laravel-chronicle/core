@@ -9,6 +9,7 @@ use Chronicle\Entry\Entry;
 use Chronicle\Entry\PendingEntry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Hashing\ChainHasher;
+use Chronicle\Streams\StreamName;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\Config;
@@ -18,14 +19,20 @@ use LogicException;
 /**
  * Pipeline processor that attaches the entry chain hash.
  *
+ * Appends to the entry's own stream: the head it reads, the lock it takes and
+ * the genesis it seeds from belong to that stream alone, so writers of
+ * different streams never wait on each other.
+ *
  * Uses row-level locking to prevent concurrent chain forks. On PostgreSQL the
  * row lock alone does not serialise writers: a transaction that waited for the
  * lock on the head re-reads that same row once it is released, not the entry
  * committed in the meantime, and so takes the same sequence. On an empty ledger
  * there is no row to lock at all. A transaction-level advisory lock is taken
- * first there, keyed on the entries table PostgreSQL resolves and its schema,
- * so the head is read only after the previous writer committed. It is held
- * until the transaction ends.
+ * first there, so the head is read only after the previous writer committed. It
+ * is held until the transaction ends. The lock is keyed on the entries table
+ * PostgreSQL resolves and its schema: the default stream's on that alone, as it
+ * was before streams; any other stream's on the table and the stream, in a key
+ * space of its own.
  *
  * Both locks assume READ COMMITTED, the default on PostgreSQL, where every
  * statement reads the latest committed data. Under REPEATABLE READ or
@@ -65,17 +72,22 @@ final class ChainHashEntry implements EntryProcessor
             throw new LogicException('ChainHashEntry must run inside an open DB transaction.');
         }
 
+        $stream = $entry->stream();
+
         if ($db->getDriverName() === 'pgsql') {
-            $db->select('select pg_advisory_xact_lock(hashtext('.self::LOCK_KEY.'))', [self::table($db)]);
+            ['sql' => $sql, 'bindings' => $bindings] = self::advisoryLock($db, $stream);
+
+            $db->select($sql, $bindings);
         }
 
         /** @var Entry|null $head */
         $head = Chronicle::newEntryQuery()
+            ->where('stream', $stream)
             ->orderByDesc('sequence')
             ->lockForUpdate()
             ->first(['sequence', 'chain_hash']);
 
-        $previous = $head->chain_hash ?? ChainHasher::GENESIS;
+        $previous = $head->chain_hash ?? ChainHasher::genesis($stream);
         $sequence = ($head->sequence ?? 0) + 1;
 
         /** @var string $payloadHash */
@@ -93,11 +105,41 @@ final class ChainHashEntry implements EntryProcessor
     }
 
     /**
+     * The PostgreSQL advisory lock statement that serialises appends to a
+     * stream.
+     *
+     * Both forms compute the table's key in SQL (see LOCK_KEY), so a ledger in
+     * a schema other than `public` locks only its own streams. The default
+     * stream takes the single-key form, exactly as before streams, so writers
+     * on either side of an upgrade still exclude each other. Every other
+     * stream takes the two-key form (table, stream), which PostgreSQL keeps
+     * apart from the single-key space: it cannot collide with the default
+     * stream's lock, and two streams share a lock only when both 32-bit hashes
+     * collide, which merely serialises them.
+     *
+     * @return array{sql: string, bindings: list<string>}
+     */
+    public static function advisoryLock(ConnectionInterface $db, string $stream): array
+    {
+        if (StreamName::isDefault($stream)) {
+            return [
+                'sql' => 'select pg_advisory_xact_lock(hashtext('.self::LOCK_KEY.'))',
+                'bindings' => [self::table($db)],
+            ];
+        }
+
+        return [
+            'sql' => 'select pg_advisory_xact_lock(hashtext('.self::LOCK_KEY.'), hashtext(?))',
+            'bindings' => [self::table($db), $stream],
+        ];
+    }
+
+    /**
      * Name the PostgreSQL advisory lock is keyed on: the entries table the
      * connection resolves, prefix included, as `schema.table`. An advisory lock
      * is scoped to the database, not the schema, so two applications or two
      * Chronicle ledgers in one database, in one schema or in several, lock only
-     * their own chain. A table in `public` keeps the bare name it was keyed on
+     * their own chains. A table in `public` keeps the bare name it was keyed on
      * before the schema was part of the key, so writers on an older release
      * still exclude newer ones during a deploy.
      *
