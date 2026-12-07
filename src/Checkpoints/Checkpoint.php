@@ -7,6 +7,7 @@ namespace Chronicle\Checkpoints;
 use Chronicle\Anchoring\CheckpointAnchor;
 use Chronicle\Entry\Entry;
 use Chronicle\Exceptions\ImmutabilityViolationException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -24,6 +25,7 @@ use Illuminate\Support\Facades\Config;
  *
  * @property string $id
  * @property string $chain_hash
+ * @property string $stream
  * @property string $signature
  * @property string $algorithm
  * @property string $key_id
@@ -77,6 +79,7 @@ class Checkpoint extends Model
     protected $fillable = [
         'id',
         'chain_hash',
+        'stream',
         'signature',
         'algorithm',
         'key_id',
@@ -139,6 +142,17 @@ class Checkpoint extends Model
     public function forceDelete(): bool
     {
         throw ImmutabilityViolationException::onDelete();
+    }
+
+    /**
+     * Scope checkpoints to one stream.
+     *
+     * @param  Builder<Checkpoint>  $query
+     * @return Builder<Checkpoint>
+     */
+    public function scopeInStream(Builder $query, string $stream): Builder
+    {
+        return $query->where('stream', $stream);
     }
 
     /**

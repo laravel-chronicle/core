@@ -9,6 +9,7 @@ use Chronicle\Contracts\SigningProvider;
 use Chronicle\Entry\Entry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Jobs\AnchorCheckpointJob;
+use Chronicle\Streams\StreamName;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -35,28 +36,37 @@ final class CheckpointCreator
     }
 
     /**
-     * Create a checkpoint for the current ledger head.
+     * Create a checkpoint for the current head of a stream (the default
+     * stream when none is given).
+     *
+     * Each stream has its own checkpoint chain: the checkpoint covers that
+     * stream's entries only, and links to that stream's previous checkpoint.
      *
      * @throws Throwable
      */
-    public function create(): Checkpoint
+    public function create(string $stream = StreamName::DEFAULT): Checkpoint
     {
+        StreamName::validate($stream);
+
         $connection = Config::get('chronicle.connection');
         $connection = is_string($connection) ? $connection : null;
 
         $created = false;
 
-        $checkpoint = DB::connection($connection)->transaction(function () use (&$created) {
+        $checkpoint = DB::connection($connection)->transaction(function () use (&$created, $stream) {
             // Resolve the head by sequence (the canonical ledger order), not id.
             /** @var Entry|null $head */
             $head = Chronicle::newEntryQuery()
+                ->where('stream', $stream)
                 ->orderByDesc('sequence')
                 ->lockForUpdate()
                 ->first(['id', 'sequence', 'chain_hash']);
 
             if ($head === null) {
                 throw new RuntimeException(
-                    'Cannot create checkpoint: ledger is empty.'
+                    StreamName::isDefault($stream)
+                        ? 'Cannot create checkpoint: ledger is empty.'
+                        : "Cannot create checkpoint: stream [$stream] is empty."
                 );
             }
 
@@ -72,12 +82,14 @@ final class CheckpointCreator
             $createdAt = now();
 
             $entryCount = Chronicle::newEntryQuery()
+                ->where('stream', $stream)
                 ->where('sequence', '<=', $head->sequence)
                 ->count();
 
             // value('id') returns mixed; it is only stored into the create()
             // attributes array (no cast), so no narrowing annotation is needed.
             $previousCheckpointId = Checkpoint::query()
+                ->where('stream', $stream)
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->value('id');
@@ -88,6 +100,7 @@ final class CheckpointCreator
                 algorithm: $this->signer->algorithm(),
                 keyId: $this->signer->keyId(),
                 createdAt: $createdAt->getTimestamp(),
+                stream: $stream,
             );
 
             $signature = $this->signer->sign($signaturePayload);
@@ -95,6 +108,7 @@ final class CheckpointCreator
             $checkpoint = Checkpoint::create([
                 'id' => $id,
                 'chain_hash' => $chainHash,
+                'stream' => $stream,
                 'signature' => $signature,
                 'algorithm' => $this->signer->algorithm(),
                 'key_id' => $this->signer->keyId(),
@@ -109,6 +123,7 @@ final class CheckpointCreator
             // guard by design; checkpoint_id is NOT part of any hashed payload,
             // so no payload_hash/chain_hash is affected.
             Chronicle::newEntryQuery()
+                ->where('stream', $stream)
                 ->whereNull('checkpoint_id')
                 ->where('sequence', '<=', $head->sequence)
                 ->update(['checkpoint_id' => $id]);
@@ -129,6 +144,10 @@ final class CheckpointCreator
      * The exact bytes a checkpoint signature covers. Shared with IntegrityVerifier
      * so signing and verification never drift.
      *
+     * A checkpoint of a non-default stream also signs its stream, so it cannot
+     * be presented as another stream's. The default stream's payload is the one
+     * checkpoints always signed, which keeps every existing signature valid.
+     *
      * @throws JsonException
      */
     public static function signaturePayload(
@@ -137,6 +156,7 @@ final class CheckpointCreator
         string $algorithm,
         ?string $keyId,
         int $createdAt,
+        string $stream = StreamName::DEFAULT,
     ): string {
         return json_encode([
             'id' => $id,
@@ -144,6 +164,7 @@ final class CheckpointCreator
             'algorithm' => $algorithm,
             'key_id' => $keyId,
             'created_at' => $createdAt,
+            ...(StreamName::isDefault($stream) ? [] : ['stream' => $stream]),
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     }
 

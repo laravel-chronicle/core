@@ -5,18 +5,22 @@ declare(strict_types=1);
 namespace Chronicle\Verification;
 
 use Chronicle\Checkpoints\Checkpoint;
-use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Entry\Entry;
-use Chronicle\Exceptions\UnknownSigningKeyException;
+use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Hashing\ChainHasher;
 use Chronicle\Signing\KeyRing;
+use Chronicle\Streams\StreamName;
 use Chronicle\Support\CanonicalPayloadSerializer;
 use InvalidArgumentException;
 use JsonException;
 
 /**
  * Verifies the full ledger (or a bounded segment) hash chain and checkpoint signatures.
+ *
+ * Verifies the default stream, the chain of a ledger without streams. Use
+ * forStream() to verify another stream: every stream is an independent chain,
+ * so one stream's failure says nothing about the others.
  */
 final class IntegrityVerifier
 {
@@ -27,6 +31,8 @@ final class IntegrityVerifier
     protected ChainHasher $chainHasher;
 
     protected KeyRing $keyRing;
+
+    protected string $stream = StreamName::DEFAULT;
 
     public function __construct(
         CanonicalPayloadSerializer $serializer,
@@ -39,7 +45,28 @@ final class IntegrityVerifier
     }
 
     /**
-     * Verify the entire ledger.
+     * A verifier for another stream. The verifier it is called on is unchanged.
+     *
+     * @throws InvalidStreamException
+     */
+    public function forStream(string $stream): static
+    {
+        $verifier = clone $this;
+        $verifier->stream = StreamName::validate($stream);
+
+        return $verifier;
+    }
+
+    /**
+     * The stream this verifier checks.
+     */
+    public function stream(): string
+    {
+        return $this->stream;
+    }
+
+    /**
+     * Verify the entire stream (the whole ledger, for the default stream).
      *
      * @param  callable(int $processed): void|null  $onProgress
      *
@@ -47,7 +74,7 @@ final class IntegrityVerifier
      */
     public function verify(?callable $onProgress = null): VerificationResult
     {
-        return $this->walk(previousChain: ChainHasher::GENESIS, afterSequence: 0, onProgress: $onProgress);
+        return $this->walk(previousChain: ChainHasher::genesis($this->stream), afterSequence: 0, onProgress: $onProgress);
     }
 
     /**
@@ -63,6 +90,12 @@ final class IntegrityVerifier
     {
         $result = new VerificationResult;
 
+        if (($checkpoint->stream ?? StreamName::DEFAULT) !== $this->stream) {
+            $result->fail(VerificationFailure::StreamMismatch->value, $checkpoint->id);
+
+            return $result;
+        }
+
         $signatureFailure = $this->checkpointSignatureFailure($checkpoint, $this->keyRing);
 
         if ($signatureFailure !== null) {
@@ -72,6 +105,7 @@ final class IntegrityVerifier
         }
 
         $afterSequence = Chronicle::newEntryQuery()
+            ->where('stream', $this->stream)
             ->where('chain_hash', $checkpoint->chain_hash)
             ->value('sequence');
 
@@ -142,7 +176,7 @@ final class IntegrityVerifier
         }
 
         $result = new VerificationResult;
-        $resolver = new EnclosingCheckpointResolver;
+        $resolver = new EnclosingCheckpointResolver($this->stream);
 
         $startCheckpoint = $resolver->start($fromSequence);
 
@@ -158,7 +192,7 @@ final class IntegrityVerifier
             }
         }
 
-        $previousChain = $startCheckpoint->chain_hash ?? ChainHasher::GENESIS;
+        $previousChain = $startCheckpoint->chain_hash ?? ChainHasher::genesis($this->stream);
         $afterSequence = $startCheckpoint !== null
             ? ($resolver->headSequence($startCheckpoint) ?? 0)
             : 0;
@@ -231,6 +265,7 @@ final class IntegrityVerifier
         /** @var Entry $entry */
         foreach (
             Chronicle::newEntryQuery()
+                ->where('stream', $this->stream)
                 ->where('sequence', '>', $afterSequence)
                 ->when($throughSequence !== null, fn ($q) => $q->where('sequence', '<=', $throughSequence))
                 ->orderBy('sequence')
@@ -272,28 +307,16 @@ final class IntegrityVerifier
                     return $result;
                 }
 
-                try {
-                    $provider = $this->keyRing->resolve($checkpoint->algorithm, $checkpoint->key_id);
-                } catch (UnknownSigningKeyException) {
-                    $result->fail(VerificationFailure::UnknownKey->value, $entry->id);
+                if (($checkpoint->stream ?? StreamName::DEFAULT) !== $this->stream) {
+                    $result->fail(VerificationFailure::StreamMismatch->value, $entry->id);
 
                     return $result;
                 }
 
-                $signaturePayload = CheckpointCreator::signaturePayload(
-                    id: $checkpoint->id,
-                    chainHash: $checkpoint->chain_hash,
-                    algorithm: $checkpoint->algorithm,
-                    keyId: $checkpoint->key_id,
-                    createdAt: $checkpoint->created_at->getTimestamp(),
-                );
+                $signatureFailure = $this->checkpointSignatureFailure($checkpoint, $this->keyRing);
 
-                $valid = $provider->verify($signaturePayload, $checkpoint->signature)
-                    // Legacy checkpoints (pre-metadata-signing) signed only the bare chain hash.
-                    || $provider->verify($checkpoint->chain_hash, $checkpoint->signature);
-
-                if (! $valid) {
-                    $result->fail(VerificationFailure::CheckpointSignatureInvalid->value, $entry->id);
+                if ($signatureFailure !== null) {
+                    $result->fail($signatureFailure, $entry->id);
 
                     return $result;
                 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Verification;
 
 use Chronicle\Entry\Entry;
+use Chronicle\Streams\StreamName;
 use Chronicle\Support\CanonicalPayloadSerializer;
 use JsonException;
 
@@ -40,6 +41,14 @@ trait ComparesEntryColumns
             if ($this->stringifyScalar($columnValue) !== $this->stringifyScalar($payloadValue)) {
                 return false;
             }
+        }
+
+        // A non-default stream's name is part of the hashed payload; the default
+        // stream's payload carries none, so its column must say 'default'.
+        $payloadStream = $payload['stream'] ?? StreamName::DEFAULT;
+
+        if ($this->stringifyScalar($entry->stream ?? StreamName::DEFAULT) !== $this->stringifyScalar($payloadStream)) {
+            return false;
         }
 
         $structured = [

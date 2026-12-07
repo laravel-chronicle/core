@@ -6,15 +6,23 @@ namespace Chronicle\Verification;
 
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Facades\Chronicle;
+use Chronicle\Streams\StreamName;
 
 /**
  * Resolves the signed checkpoints that enclose an arbitrary entry range, so a
  * caller with only entry sequences can verify a range whose trust still rides
  * on signed checkpoint anchors. A checkpoint's head sequence is the sequence of
  * the entry referenced by its head_id (checkpoints store no sequence column).
+ * Sequences and checkpoints are per stream, so the resolver works within one.
  */
 final class EnclosingCheckpointResolver
 {
+    public function __construct(
+        protected string $stream = StreamName::DEFAULT,
+    ) {
+        //
+    }
+
     /**
      * The latest checkpoint whose head sequence is strictly less than
      * $fromSequence. Null means the range starts at or before the first
@@ -23,7 +31,8 @@ final class EnclosingCheckpointResolver
     public function start(int $fromSequence): ?Checkpoint
     {
         $headId = Chronicle::newEntryQuery()
-            ->whereIn('id', Checkpoint::query()->whereNotNull('head_id')->select('head_id'))
+            ->where('stream', $this->stream)
+            ->whereIn('id', Checkpoint::query()->where('stream', $this->stream)->whereNotNull('head_id')->select('head_id'))
             ->where('sequence', '<', $fromSequence)
             ->orderByDesc('sequence')
             ->value('id');
@@ -32,7 +41,7 @@ final class EnclosingCheckpointResolver
             return null;
         }
 
-        return Checkpoint::query()->where('head_id', $headId)->first();
+        return Checkpoint::query()->where('stream', $this->stream)->where('head_id', $headId)->first();
     }
 
     /**
@@ -43,7 +52,8 @@ final class EnclosingCheckpointResolver
     public function end(int $toSequence): ?Checkpoint
     {
         $headId = Chronicle::newEntryQuery()
-            ->whereIn('id', Checkpoint::query()->whereNotNull('head_id')->select('head_id'))
+            ->where('stream', $this->stream)
+            ->whereIn('id', Checkpoint::query()->where('stream', $this->stream)->whereNotNull('head_id')->select('head_id'))
             ->where('sequence', '>=', $toSequence)
             ->orderBy('sequence')
             ->value('id');
@@ -52,7 +62,7 @@ final class EnclosingCheckpointResolver
             return null;
         }
 
-        return Checkpoint::query()->where('head_id', $headId)->first();
+        return Checkpoint::query()->where('stream', $this->stream)->where('head_id', $headId)->first();
     }
 
     /**
@@ -65,7 +75,7 @@ final class EnclosingCheckpointResolver
             return null;
         }
 
-        $sequence = Chronicle::newEntryQuery()->whereKey($checkpoint->head_id)->value('sequence');
+        $sequence = Chronicle::newEntryQuery()->where('stream', $this->stream)->whereKey($checkpoint->head_id)->value('sequence');
 
         return is_numeric($sequence) ? (int) $sequence : null;
     }

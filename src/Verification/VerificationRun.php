@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Config;
  *
  * @property string $id
  * @property string $mode
+ * @property string $stream
  * @property string|null $last_checkpoint_id
  * @property int $verified_count
  * @property string $status
@@ -34,6 +35,7 @@ class VerificationRun extends Model
     protected $fillable = [
         'id',
         'mode',
+        'stream',
         'last_checkpoint_id',
         'verified_count',
         'status',

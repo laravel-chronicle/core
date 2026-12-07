@@ -6,8 +6,10 @@ namespace Chronicle\Verification;
 
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Entry\Entry;
+use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
+use Chronicle\Streams\StreamName;
 use JsonException;
 
 /**
@@ -15,6 +17,9 @@ use JsonException;
  * Walks checkpoints oldest->newest verifying: signature, that chain_hash equals
  * the head entry's chain_hash, previous_checkpoint_id linkage, and entry_count
  * contiguity. Does NOT recompute per-entry hashes.
+ *
+ * Walks the default stream's checkpoints; forStream() walks another's. Each
+ * stream has its own checkpoint chain.
  */
 final class CheckpointChainVerifier
 {
@@ -22,9 +27,24 @@ final class CheckpointChainVerifier
 
     protected KeyRing $keyRing;
 
+    protected string $stream = StreamName::DEFAULT;
+
     public function __construct(KeyRing $keyRing)
     {
         $this->keyRing = $keyRing;
+    }
+
+    /**
+     * A verifier for another stream. The verifier it is called on is unchanged.
+     *
+     * @throws InvalidStreamException
+     */
+    public function forStream(string $stream): static
+    {
+        $verifier = clone $this;
+        $verifier->stream = StreamName::validate($stream);
+
+        return $verifier;
     }
 
     /**
@@ -43,6 +63,7 @@ final class CheckpointChainVerifier
         /** @var Checkpoint $checkpoint */
         foreach (
             Checkpoint::query()
+                ->where('stream', $this->stream)
                 ->orderBy('created_at')
                 ->orderBy('id')
                 ->cursor() as $checkpoint
@@ -59,7 +80,7 @@ final class CheckpointChainVerifier
             // 2. chain_hash must equal the head entry's chain_hash.
             $headChain = $checkpoint->head_id === null
                 ? null
-                : Chronicle::newEntryQuery()->whereKey($checkpoint->head_id)->value('chain_hash');
+                : Chronicle::newEntryQuery()->where('stream', $this->stream)->whereKey($checkpoint->head_id)->value('chain_hash');
 
             if (! is_string($headChain) || ! hash_equals($headChain, $checkpoint->chain_hash)) {
                 $result->fail(VerificationFailure::CheckpointHeadMismatch->value, $checkpoint->id);

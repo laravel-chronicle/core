@@ -7,6 +7,7 @@ use Chronicle\Facades\Chronicle;
 use Chronicle\Jobs\PersistChronicleEntryJob;
 use Chronicle\Storage\QueuedDriver;
 use Chronicle\Tests\Fakes\Streams\TenantStreamResolver;
+use Chronicle\Verification\IntegrityVerifier;
 use Illuminate\Support\Facades\Queue;
 
 it('dispatches the default stream under the configured message group, exactly as before', function () {
@@ -95,7 +96,8 @@ it('resolves the stream when the entry is dispatched and persists it in that str
     $entries = Entry::query()->orderBy('sequence')->get();
 
     expect($entries->pluck('stream')->unique()->all())->toBe(['tenant:6'])
-        ->and($entries->pluck('sequence')->map(fn ($s) => (int) $s)->all())->toBe([1, 2]);
+        ->and($entries->pluck('sequence')->map(fn ($s) => (int) $s)->all())->toBe([1, 2])
+        ->and(app(IntegrityVerifier::class)->forStream('tenant:6')->verify()->isValid())->toBeTrue();
 });
 
 it('persists a queued default-stream entry exactly as before', function () {

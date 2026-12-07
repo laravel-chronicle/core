@@ -80,6 +80,7 @@ it('verifies the upgraded ledger as the default stream, checkpoints included', f
 
     expect($result->isValid())->toBeTrue()
         ->and($result->checked())->toBe(6)
+        ->and(app(IntegrityVerifier::class)->forStream('default')->verify()->checked())->toBe(6)
         ->and(app(CheckpointChainVerifier::class)->verify()->isValid())->toBeTrue()
         ->and(app(CheckpointChainVerifier::class)->verify()->checked())->toBe(2);
 
@@ -152,7 +153,8 @@ it('lets streams start next to an upgraded ledger, each from sequence 1', functi
     recordInStream('tenant:1');
 
     expect(Entry::query()->inStream('tenant:1')->pluck('sequence')->map(fn ($s) => (int) $s)->all())->toBe([1, 2])
-        ->and(Entry::query()->inStream('default')->count())->toBe(6);
+        ->and(app(IntegrityVerifier::class)->forStream('tenant:1')->verify()->isValid())->toBeTrue()
+        ->and(app(IntegrityVerifier::class)->verify()->isValid())->toBeTrue();
 });
 
 it('is safe to run twice', function () {
