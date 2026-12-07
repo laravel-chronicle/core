@@ -48,6 +48,7 @@ function legacyFixture(): array
  */
 function loadLegacyLedger(): void
 {
+    dropEntryDateIndex();
     streamsMigration()->down();
 
     expect(Schema::hasColumn('chronicle_entries', 'stream'))->toBeFalse();

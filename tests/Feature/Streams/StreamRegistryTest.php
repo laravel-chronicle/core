@@ -22,6 +22,14 @@ function registryMigration(): Migration
     return $migration;
 }
 
+function entryIndexMigration(): Migration
+{
+    /** @var Migration $migration */
+    $migration = require __DIR__.'/../../../database/migrations/2026_06_06_000010_add_stream_created_at_index_to_chronicle_entries.php';
+
+    return $migration;
+}
+
 /**
  * @return list<string>
  */
@@ -295,4 +303,24 @@ it('rolls the registry back by dropping the table', function () {
 
     expect(Schema::hasTable('chronicle_streams'))->toBeTrue()
         ->and(Schema::hasColumns('chronicle_streams', ['stream', 'created_at']))->toBeTrue();
+});
+
+it('indexes the entries of a stream by date, and builds the index again harmlessly', function () {
+    $index = fn (): ?array => collect(Schema::getIndexes('chronicle_entries'))->firstWhere('name', 'chronicle_entries_stream_created_at_index');
+
+    expect($index()['columns'])->toBe(['stream', 'created_at'])
+        ->and($index()['unique'])->toBeFalse();
+
+    entryIndexMigration()->up();
+
+    expect($index())->not->toBeNull();
+
+    entryIndexMigration()->down();
+
+    expect($index())->toBeNull();
+
+    entryIndexMigration()->down();
+    entryIndexMigration()->up();
+
+    expect($index())->not->toBeNull();
 });

@@ -22,6 +22,7 @@ breaking changes between any two versions - see upgrade notes per version.
 - New migration `add_stream_to_chronicle_tables`: adds `stream` (default `default`) to entries, checkpoints and verification runs and a nullable `stream` to legal holds, and replaces the unique index on `sequence` with a unique index on `(stream, sequence)`. It re-hashes nothing and builds the new index before it drops the old one (concurrently on PostgreSQL). `chain_hash` stays unique across the table.
 
 - Stream registry: new migration `create_chronicle_streams_table` (table name `chronicle.tables.streams`, `CHRONICLE_TABLE_STREAMS`) keeps one row per stream, created by the first write to the stream, and fills itself from the streams that exist. `Chronicle::streams()` and `--all-streams` read it instead of grouping every entry by stream, so listing streams no longer scans the entries index. A stream stays listed after pruning removed all its entries; `chronicle:checkpoint --all-streams` skips it.
+- New migration `add_stream_created_at_index_to_chronicle_entries` indexes the entries by `(stream, created_at)` (concurrently on PostgreSQL), for statistics of one stream over a date range.
 
 ### Changed
 

@@ -306,10 +306,12 @@ Publish and run the new migration (`php artisan chronicle:install --migrate`, or
   by `(stream, created_at)`;
 - re-hashes nothing, so every entry, checkpoint, anchor and export written before keeps verifying.
 
-A further migration, `create_chronicle_streams_table`, creates the stream registry and fills it
-from the streams of the entries and checkpoints that exist (`default` included), dated by their
-oldest row; running it again is harmless. Run it with the first: the write path inserts into the
-registry, so a deployment that has the new code but not the table fails its writes.
+Two further migrations follow it. `create_chronicle_streams_table` creates the stream registry and
+fills it from the streams of the entries and checkpoints that exist (`default` included), dated by
+their oldest row; running it again is harmless. `add_stream_created_at_index_to_chronicle_entries`
+indexes the entries by `(stream, created_at)`, which statistics of one stream over a date range
+read (`CREATE INDEX CONCURRENTLY` on PostgreSQL). Run both with the first: the write path inserts
+into the registry, so a deployment that has the new code but not the table fails its writes.
 Writers still running the previous code during a rolling deploy remain safe: on PostgreSQL the
 advisory lock of the default stream is unchanged, and on MySQL the head lock they take is still
 taken by the new code too. They do not register a stream, so a *named* stream first written by

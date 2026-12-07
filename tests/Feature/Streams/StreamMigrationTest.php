@@ -95,6 +95,7 @@ it('refuses a chain hash that repeats across streams', function () {
 it('rolls back to the single-chain schema while only the default stream exists', function () {
     DB::table('chronicle_entries')->insert(rawEntry('default', 1));
 
+    dropEntryDateIndex();
     streamsMigrationFile()->down();
 
     $indexes = indexesOf('chronicle_entries');
@@ -116,5 +117,6 @@ it('rolls back to the single-chain schema while only the default stream exists',
 it('refuses to roll back while another stream holds entries', function () {
     DB::table('chronicle_entries')->insert(rawEntry('tenant:1', 1));
 
+    dropEntryDateIndex();
     streamsMigrationFile()->down();
 })->throws(RuntimeException::class, 'streams other than "default"');
