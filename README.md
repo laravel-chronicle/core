@@ -128,7 +128,186 @@ Chronicle protects the ledger with a cryptographic hash chain. Each entry refere
 
 `chain_hash(n) = SHA256(chain_hash(n-1) + payload_hash(n))`
 
-If any entry is modified or removed, the chain becomes invalid. See [Hashing](https://laravel-chronicle.dev/docs/hashing).
+If any entry is modified or removed, the chain becomes invalid. A ledger can hold several independent chains, one per [stream](#streams-one-chain-per-tenant). See [Hashing](https://laravel-chronicle.dev/docs/hashing).
+
+---
+
+## Streams: one chain per tenant
+
+By default a ledger is one hash chain: `sequence` and `chain_hash` run across the whole table, every
+write appends to the same head, and an export or a verification covers everyone's entries. A
+multi-tenant application usually wants the opposite. Each tenant should be able to verify and export
+its own trail without seeing anyone else's, and one tenant's writes should not wait on another's.
+
+A **stream** is a named, independent hash chain inside one ledger. Every stream has its own
+`sequence` (1, 2, 3, ...), its own genesis, its own checkpoints and its own exports, and appends to
+different streams never wait on each other. Entries written without naming a stream go to the
+`default` stream, which is the single chain every existing ledger already has.
+
+```php
+Chronicle::stream('tenant:12')->record()
+    ->actor($user)
+    ->action('invoice.sent')
+    ->subject($invoice)
+    ->commit();
+
+// or on the builder
+Chronicle::record()->stream('tenant:12')->actor($user)->action('invoice.sent')->subject($invoice)->commit();
+```
+
+A stream name is 1 to 100 characters from letters, digits and `: . _ -`, and is case-sensitive. A
+name outside that set throws `InvalidStreamException`. Streams need no set-up: the first entry
+creates the stream.
+
+### Choosing the stream for the whole application
+
+Naming the stream at every call site is easy to forget, so configure a resolver instead. It is
+called for every entry recorded without an explicit stream - including the ones `HasChronicle` and
+`ChronicleModelObserver` record - and decides from application context:
+
+```php
+use Chronicle\Contracts\StreamResolver;
+
+final class TenantStreamResolver implements StreamResolver
+{
+    public function __construct(private TenantContext $tenants) {}
+
+    public function resolve(array $entry): ?string
+    {
+        $tenant = $this->tenants->current();
+
+        // Operator actions outside any tenant go to one platform-wide stream.
+        if ($tenant === null) {
+            return 'platform';
+        }
+
+        // One chain per tenant and environment: "tenant:12:live", "tenant:12:test".
+        return "tenant:{$tenant->id}:{$tenant->environment}";
+    }
+}
+```
+
+```php
+// config/chronicle.php
+'streams' => [
+    'resolver' => App\Chronicle\TenantStreamResolver::class,
+],
+```
+
+`resolve()` receives the built entry (actor, action, subject, metadata, context, tags) and returns a
+stream name, or `null` for the `default` stream. The resolver comes from the container, so it can
+take dependencies; bind it as a singleton if it is expensive to build. An explicit
+`Chronicle::stream()` always wins over the resolver, and so does `->stream('default')`. With the
+queued driver the resolver runs when the entry is dispatched, in the request that recorded it.
+
+### Verifying, checkpointing and exporting a stream
+
+Everything that works on the ledger works on one stream, and a stream is checked on its own: tampering
+with one stream fails that stream and no other.
+
+```bash
+php artisan chronicle:verify --stream=tenant:12:live
+php artisan chronicle:verify --all-streams          # each stream independently, reported one by one
+php artisan chronicle:checkpoint --stream=tenant:12:live
+php artisan chronicle:checkpoint --all-streams
+php artisan chronicle:export storage/app/tenant-12 --stream=tenant:12:live
+php artisan chronicle:verify-export storage/app/tenant-12
+php artisan chronicle:report report.html --stream=tenant:12:live
+php artisan chronicle:stats --stream=tenant:12:live    # or --by-stream for a count per stream
+php artisan chronicle:prune --older-than=365 --stream=tenant:12:test
+php artisan chronicle:legal-hold place 'App\Models\User' 42 --stream=tenant:12:live
+```
+
+Without `--stream`, `chronicle:verify`, `chronicle:checkpoint`, `chronicle:export` and
+`chronicle:report` work on the `default` stream, exactly as before streams existed, and
+`chronicle:verify` says so when other streams exist. `chronicle:stats`, `chronicle:prune` and
+`chronicle:legal-hold` cover every stream unless you name one. In code:
+
+```php
+use Chronicle\Verification\IntegrityVerifier;
+
+app(IntegrityVerifier::class)->forStream('tenant:12:live')->verify();   // also CheckpointChainVerifier
+app(CheckpointCreator::class)->create('tenant:12:live');
+app(ExportManager::class)->export($path, 'tenant:12:live');
+app(ComplianceReport::class)->generate($path, stream: 'tenant:12:live');
+
+Chronicle::stream('tenant:12:live')->query()->action('invoice.sent')->get();   // or Chronicle::query()->inStream(...)
+Entry::query()->inStream('tenant:12:live');
+LedgerStats::compute(stream: 'tenant:12:live');
+Chronicle::streams();                                                    // every stream that has entries
+```
+
+A tenant's export holds only that stream's entries. Its manifest records the stream, and the export
+signature covers the stream name, so `chronicle:verify-export` rejects an export whose stream was
+relabelled or that has another stream's entry spliced in.
+
+Retention and legal holds are per stream too. `chronicle:prune --stream=` prunes one stream and
+leaves the others whole; a hold placed with `--stream` protects that subject in that stream only,
+while a hold without one (and every hold placed before streams existed) covers all streams. Erasure
+stays global: a subject has one key, destroying it makes the subject unreadable in every stream, and
+every stream still verifies afterwards.
+
+### How a stream is chained
+
+The default stream is untouched: its first entry chains from the genesis `0`, its payloads carry no
+stream, and its checkpoints and exports sign exactly what they always signed. A ledger written before
+streams verifies as the `default` stream without re-hashing a single entry.
+
+Any other stream is bound to its name twice, so its entries cannot be confused with another stream's:
+
+- its genesis is `SHA256("chronicle:stream:" + name)` instead of `0`, so the first `chain_hash` of
+  `tenant:1` differs from the one of `tenant:2` even for an identical payload, and a stream cannot be
+  renamed or spliced under another name without breaking its first link;
+- its name is part of every entry's hashed payload (`payload.stream`), and verification checks it
+  against the `stream` column like every other column.
+
+Checkpoints of a non-default stream sign their stream name as well, and a checkpoint, an entry's
+`checkpoint_id` or an export that belongs to another stream fails verification (`stream_mismatch`).
+`sequence` is unique per stream (`UNIQUE (stream, sequence)`); `chain_hash` stays unique across the
+table, which the genesis binding makes true by construction.
+
+### Concurrency
+
+Appends are serialised per stream, not per ledger.
+
+- **PostgreSQL** takes a transaction-level advisory lock keyed on the table and the stream. The
+  default stream keeps the single-key lock it always had; other streams use the two-key form, which
+  PostgreSQL keeps in a separate key space. Two streams only share a lock when both 32-bit hashes
+  collide, which makes them take turns and is otherwise harmless.
+- **MySQL, MariaDB and SQLite** lock the head row of the stream (`ORDER BY sequence DESC ... FOR
+  UPDATE` within `stream = ?`), so only writers of the same stream queue. One caveat, which a single
+  chain already had on an empty ledger: on InnoDB the *first* entry of a stream has no row to lock,
+  only an index gap, and two writers appending first entries to streams that sort next to each other
+  can wait on each other's gap lock or, rarely, deadlock. A deadlock rolls the write back and it is
+  tried again. Write each stream's first entry (a `stream.opened` entry, say) when you provision
+  the tenant, and the situation does not arise in normal operation.
+- **The queued driver** dispatches each stream under its own SQS message group: the configured
+  `queue.message_group`, `:` and the stream name (`chronicle:tenant:12:live`). Streams are ordered
+  independently and persisted in parallel; each stream is still strictly in order. The default
+  stream keeps the configured group exactly as before. With a single worker, streams share that
+  worker as before.
+
+### Upgrading an existing ledger
+
+Publish and run the new migration (`php artisan chronicle:install --migrate`, or
+`vendor:publish --tag=chronicle-migrations` and `migrate`):
+
+- adds `stream` (`string(100)`, default `default`, not null) to the entries, checkpoints and
+  verification-runs tables, and a nullable `stream` to legal holds (no stream means all streams);
+  every existing row becomes `default`, which is a metadata-only change on PostgreSQL 11+ and
+  MySQL 8.0.12+;
+- replaces the table-wide unique index on `sequence` with `UNIQUE (stream, sequence)`, built before
+  the old one is dropped (`CREATE UNIQUE INDEX CONCURRENTLY` on PostgreSQL), and indexes checkpoints
+  by `(stream, created_at)`;
+- re-hashes nothing, so every entry, checkpoint, anchor and export written before keeps verifying.
+
+Deploy the migration and the new package version together: code that predates streams does not
+know about the per-stream index. `down()` restores the single-chain schema, but refuses while any
+stream other than `default` holds entries, because their sequences repeat the default stream's.
+The migration is safe to run again if it was interrupted.
+
+To move to per-tenant streams after upgrading, point new writes at tenant streams with a resolver.
+The entries already in the `default` stream stay there and keep verifying as one chain.
 
 ---
 
@@ -168,7 +347,9 @@ single SQS message group, and SQS keeps at most one message per group in flight,
 persisted in dispatch order however many workers are running.
 
 The trade-off is throughput: one message group means one entry in flight at a time, so extra
-workers add no parallelism to the Chronicle queue.
+workers add no parallelism to the Chronicle queue. With [streams](#streams-one-chain-per-tenant),
+each stream gets a message group of its own, so streams persist in parallel and only the entries of
+one stream queue behind each other.
 
 On [Laravel Cloud](https://laravel.com/cloud), add a **managed queue** and choose the **FIFO**
 queue type. Laravel Cloud appends the `.fifo` suffix when it provisions the queue, so a managed
@@ -188,7 +369,8 @@ Four notes on FIFO behaviour:
 
 - **The message group must stay stable.** It defaults to `chronicle` and is configurable via
   `CHRONICLE_QUEUE_MESSAGE_GROUP`, but only so that separate ledgers can share one queue. A group
-  that varies per entry would let entries persist out of order.
+  that varies per entry would let entries persist out of order. Streams add the stream name after a
+  `:` (`chronicle:tenant:12:live`); the default stream uses the configured group as it is.
 - **Chronicle sets no deduplication ID.** Laravel generates a unique one per dispatch, so a
   redelivered entry is never silently discarded inside the queue's five minute deduplication
   window. Do not rely on the queue to deduplicate audit entries.
@@ -489,14 +671,14 @@ Verification checks the dataset hash, digital signature, hash-chain integrity, a
 | Command                                     | Purpose                                                                                               |
 |---------------------------------------------|-------------------------------------------------------------------------------------------------------|
 | `chronicle:install`                         | Publish config and migrations (`--force`, `--migrate`)                                                |
-| `chronicle:checkpoint`                      | Create a signed checkpoint                                                                            |
-| `chronicle:export {path}`                   | Export the ledger as a verifiable dataset                                                             |
-| `chronicle:verify`                          | Verify the full ledger, one entry (`--entry=<ULID>`), or an entry range (`--from=<ULID> --to=<ULID>`) |
+| `chronicle:checkpoint`                      | Create a signed checkpoint (`--stream=`, `--all-streams`)                                             |
+| `chronicle:export {path}`                   | Export the ledger as a verifiable dataset (`--stream=`)                                               |
+| `chronicle:verify`                          | Verify the full ledger, one entry (`--entry=<ULID>`), or an entry range (`--from=<ULID> --to=<ULID>`); `--stream=`, `--all-streams` |
 | `chronicle:verify-export {path}`            | Verify an exported dataset                                                                            |
-| `chronicle:stats`                           | Display ledger statistics (`--json`)                                                                  |
+| `chronicle:stats`                           | Display ledger statistics (`--json`, `--stream=`, `--by-stream`)                                      |
 | `chronicle:show {id}`                       | Display a single entry by ULID                                                                        |
-| `chronicle:prune`                           | Prune entries by retention policy (`--older-than`, `--before`, `--dry-run`, `--force`)                |
-| `chronicle:report {path}`                   | Generate a signed compliance report (`--from`, `--to`)                                                |
+| `chronicle:prune`                           | Prune entries by retention policy (`--older-than`, `--before`, `--dry-run`, `--force`, `--stream=`)  |
+| `chronicle:report {path}`                   | Generate a signed compliance report (`--from`, `--to`, `--stream=`)                                   |
 | `chronicle:checkpoints:backfill`            | Backfill head/count/link metadata on existing checkpoints (`--chunk`, `--dry-run`)                    |
 | `chronicle:anchor:retry`                    | Re-attempt outstanding checkpoint anchors (`--status=pending\|failed`)                                |
 | `chronicle:anchor:verify`                   | Verify stored checkpoint anchors against their providers (`--checkpoint=`)                            |
@@ -505,9 +687,9 @@ Verification checks the dataset hash, digital signature, hash-chain integrity, a
 | `chronicle:key:rotate {keyId}`              | Create a boundary checkpoint and print activation instructions for a new key                          |
 | `chronicle:subject:erase {type} {id}`       | Destroy a subject's encryption key (GDPR erasure); records a PII-free proof (`--reason`)              |
 | `chronicle:subject:keys`                    | Inspect subject key state, never key material (`--subject`, `--status`, `--json`)                     |
-| `chronicle:legal-hold {action} {type} {id}` | Place/release a litigation hold that blocks erasure and pruning                                       |
+| `chronicle:legal-hold {action} {type} {id}` | Place/release a litigation hold that blocks erasure and pruning (`--stream=`)                         |
 | `chronicle:encryption:rotate-kek`           | Re-wrap all subject DEKs under a new KEK (`--old-key`, `--old-kek-id`, `--chunk`)                     |
-| `chronicle:encrypt-backfill`                | Re-baseline migration: encrypt historical entries' PII (`--from`, `--chunk`, `--dry-run`, `--force`)  |
+| `chronicle:encrypt-backfill`                | Re-baseline migration: encrypt historical entries' PII (`--from`, `--chunk`, `--dry-run`, `--force`, `--stream=`, `--all-streams`) |
 
 See the [Artisan Commands reference](https://laravel-chronicle.dev/docs/artisan-commands).
 
@@ -517,6 +699,7 @@ See the [Artisan Commands reference](https://laravel-chronicle.dev/docs/artisan-
 
 - **Append-only ledger** with immutable Eloquent entries
 - **Hash chaining** and deterministic canonical-payload hashing
+- **Streams** - one independent hash chain per tenant, with its own checkpoints, exports, verification, pruning and legal holds, written in parallel
 - **Signing** with Ed25519 or ECDSA P-256; signed checkpoints, exports, and compliance reports
 - **Key rotation** with a multi-key ring - retired keys keep verifying their own artifacts
 - **External signing providers** (e.g. AWS KMS) with remote signing and local verification

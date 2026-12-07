@@ -10,10 +10,32 @@ breaking changes between any two versions - see upgrade notes per version.
 
 ## [Unreleased]
 
+### Added
+
+- Streams: a ledger can hold several independent hash chains, one per named stream, for example one per tenant. `Chronicle::stream('tenant:12')->record()` (or `->stream()` on the builder) appends to a stream; every stream has its own `sequence` starting at 1, its own genesis, checkpoints, exports and reports, and appends to different streams do not wait on each other. Entries recorded without naming a stream go to the `default` stream, which is the single chain every ledger already had. Closes #281.
+- `chronicle.streams.resolver`: a class implementing `Chronicle\Contracts\StreamResolver` that picks the stream of every entry recorded without an explicit one, from application context such as the current tenant. Leave it `null` to write to the default stream.
+- A stream name is 1 to 100 characters from letters, digits and `: . _ -`, and is case-sensitive; anything else throws `InvalidStreamException`.
+- `chronicle:verify --stream=<name>` and `--all-streams` (each stream verified as its own chain and reported one by one, failing when any stream fails). `chronicle:checkpoint`, `chronicle:export`, `chronicle:report`, `chronicle:stats` (with `--by-stream` too), `chronicle:prune`, `chronicle:legal-hold` and `chronicle:encrypt-backfill` take `--stream=`, and `chronicle:checkpoint` and `chronicle:encrypt-backfill` take `--all-streams`. `chronicle:verify-export` reports the stream of an export. Without a stream option the commands that verify, checkpoint, export or report work on the default stream as before.
+- `IntegrityVerifier::forStream()` and `CheckpointChainVerifier::forStream()`; a `$stream` argument on `CheckpointCreator::create()`, `ExportManager::export()`, `EntryExporter::export()`, `ComplianceReport::generate()`, `ExportChainVerifier::verify()`, `EncryptBackfiller::run()`, `LegalHold::place()`, `LegalHold::release()`, `LegalHold::isHeld()` and `LedgerStats::compute()`; `LedgerQuery::inStream()` (named so because `stream()` already iterates lazily), `Entry::scopeInStream()`, `LedgerSeeder::stream()`, `Chronicle::stream()`, `Chronicle::streams()` and a `stream` filter in the web interface.
+- A legal hold can be limited to one stream, and pruning then spares that subject in that stream only. A hold without a stream, such as every hold placed before this release, covers all streams.
+- With the queued driver each stream is dispatched under its own SQS message group: the configured `queue.message_group`, `:` and the stream name. Streams persist in parallel; the default stream keeps the configured group exactly as before.
+- New migration `add_stream_to_chronicle_tables`: adds `stream` (default `default`) to entries, checkpoints and verification runs and a nullable `stream` to legal holds, and replaces the unique index on `sequence` with a unique index on `(stream, sequence)`. It re-hashes nothing and builds the new index before it drops the old one (concurrently on PostgreSQL). `chain_hash` stays unique across the table.
+
+### Changed
+
+- **Upgrade note:** run the new migration together with this release. A ledger written before streams verifies unchanged as the `default` stream: its genesis, hash inputs, checkpoint signatures and export signatures are exactly what they were, and `tests/Fixtures/legacy-ledger` pins a ledger written by 1.17 to prove it.
+- `ChainHashEntry` reads the head of the entry's stream and, on PostgreSQL, takes an advisory lock per stream. The default stream's lock key is unchanged; any other stream takes the two-key form `pg_advisory_xact_lock(hashtext(table), hashtext(stream))`, which PostgreSQL keeps apart from the single-key space. The table part is the same schema-scoped key as the default stream's (see Fixed below), so a stream in one schema does not wait for the stream of the same name in another.
+- A synchronous write is now tried again, up to `ChronicleManager::CHAIN_WRITE_ATTEMPTS` times, when the transaction it opened itself is chosen as the victim of a deadlock, as InnoDB can do to the first writes of two new streams. It is not tried again inside the caller's own transaction.
+- The export manifest records the `stream`, and the export signature covers it for every stream but `default`, whose signed data is unchanged. Exports written before this release have no `stream` in the manifest and verify as the default stream.
+
 ### Fixed
 
 - Two Chronicle ledgers in one PostgreSQL database, one per schema, no longer block each other. The chain's advisory lock was keyed on the entries table name alone, and an advisory lock is scoped to the database, not the schema, so a write to a tenant ledger in `tenant_x.chronicle_entries` waited for every open transaction that had written to `public.chronicle_entries`, and inside a test wrapped in a transaction it waited forever, with no error. The key is now the table PostgreSQL resolves for the connection, schema included: `tenant_x.chronicle_entries`. A table in `public` keeps the key it had (`chronicle_entries`, connection prefix included), so for most installs nothing changes and writers on an older release still exclude newer ones during a deploy. A ledger in another schema gets a new key: run the upgrade without overlapping old and new writers, or expect a queued write that loses the race in that window to land in `failed_jobs`. Fixes #283, reported by @Jaspur.
 - Rolling back Chronicle's migrations on MySQL and MariaDB no longer fails with `1553 Cannot drop index 'chronicle_entries_checkpoint_id_index': needed in a foreign key constraint`. InnoDB gives up its own index for the `checkpoint_id` foreign key once the range migration adds this one, so the rollback could not drop it and stopped halfway. The index now stays on those drivers when that migration is rolled back; the entries table's own rollback drops it with the table. `migrate:rollback`, `migrate:reset`, `migrate:refresh` and test suites that roll back after each test are affected; `migrate:fresh` was not. CI now runs the chain-write tests and a migrate/rollback round trip on MySQL 8.4. Fixes #294.
+
+### Security
+
+- A non-default stream is bound to its name twice: its genesis is `SHA256("chronicle:stream:" + name)`, and its name is part of every entry's hashed payload and of every checkpoint and export signature. An entry, checkpoint or export of one stream cannot be presented as another's. The legacy bare-chain-hash checkpoint signature is accepted for the default stream only.
 
 ---
 
