@@ -617,6 +617,24 @@ php artisan chronicle:verify --checkpoints-only --anchors
 
 Upgrading an existing ledger? Run `chronicle:checkpoints:backfill` once so historical checkpoints gain their head/count/link metadata; until then the incremental modes safely fall back to a full verify. See [Scalable Verification](https://laravel-chronicle.dev/docs/scalable-verification).
 
+### Did the last verification pass?
+
+Every `chronicle:verify` that verifies something records its outcome, passed or failed, in `chronicle_verification_runs`: one row per stream, with the mode (`full`, `resume`, `since-last-checkpoint`, `from-checkpoint`, `checkpoints-only`, `entry-range`, or `anchors` for a failed `--anchors` check), the entries checked, when it started and finished and, for a failure, the verifier's failure code, the id of the entry (or checkpoint) it stopped at and that entry's sequence. No payload data is kept. `--all-streams` records one run per stream and still exits non-zero if any failed.
+
+```php
+use Chronicle\Facades\Chronicle;
+
+$run = Chronicle::lastVerification();              // default stream; pass a name for another
+$run = Chronicle::lastVerification('tenant:12');   // null if it never ran
+
+$run->isPassed();       // false: the latest run failed
+$run->failure_code;     // 'chain_hash_mismatch'
+$run->failure_id;       // the entry it stopped at
+$run->failure_sequence; // and its sequence in the stream
+```
+
+`VerificationRun` also offers the scopes `passed()`, `failed()`, `forStream($stream)` and `latestFirst()`, and `VerificationRun::latestFor($stream)`. `--resume` continues only from a **passed** run of a full or resumed verification; a failed run, or one of a partial mode, is never a resume point. Rows written before failures were recorded all read as passed. This needs the `add_outcome_to_chronicle_verification_runs` migration.
+
 ### Verifying an arbitrary entry range
 
 To verify a span of entries without working out checkpoint bounds yourself, pass

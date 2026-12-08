@@ -19,6 +19,7 @@ use Chronicle\Verification\VerificationRun;
 use Chronicle\Verification\VerifiesCheckpointSignature;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Schema;
 use JsonException;
@@ -53,6 +54,11 @@ final class VerifyEntryCommand extends Command
      * The stream being verified. Every incremental mode works inside one.
      */
     protected string $stream = StreamName::DEFAULT;
+
+    /**
+     * When verification of the current stream began, for the run it records.
+     */
+    protected ?Carbon $startedAt = null;
 
     /**
      * @throws JsonException
@@ -175,6 +181,8 @@ final class VerifyEntryCommand extends Command
         KeyRing $keyRing,
         AnchorVerifier $anchorVerifier,
     ): int {
+        $this->startedAt = now();
+
         $verifier = $verifier->forStream($this->stream);
         $chainVerifier = $chainVerifier->forStream($this->stream);
 
@@ -237,6 +245,7 @@ final class VerifyEntryCommand extends Command
         $fromFailure = $this->checkpointSignatureFailure($from, $keyRing);
         if ($fromFailure !== null) {
             $this->error("From-checkpoint signature invalid [$fromFailure].");
+            $this->recordRun('from-checkpoint', 0, $fromFailure, $from->id);
 
             return self::FAILURE;
         }
@@ -266,6 +275,7 @@ final class VerifyEntryCommand extends Command
         $toFailure = $this->checkpointSignatureFailure($to, $keyRing);
         if ($toFailure !== null) {
             $this->error("To-checkpoint signature invalid [$toFailure].");
+            $this->recordRun('from-checkpoint', 0, $toFailure, $to->id);
 
             return self::FAILURE;
         }
@@ -284,7 +294,7 @@ final class VerifyEntryCommand extends Command
             expectedEndingChain: $to->chain_hash,
         );
 
-        return $this->reportIncremental($result, 'segment');
+        return $this->reportIncremental($result, 'from-checkpoint');
     }
 
     /**
@@ -333,6 +343,7 @@ final class VerifyEntryCommand extends Command
             $this->error('Integrity violation detected.');
             $this->line('Type: '.$result->failureType());
             $this->line('Record: '.$result->entryId());
+            $this->recordResult($mode, $result);
 
             return self::FAILURE;
         }
@@ -340,6 +351,7 @@ final class VerifyEntryCommand extends Command
         $this->line('✓ Integrity verified');
         $this->line("Records checked: {$result->checked()}");
         $this->info('Ledger integrity OK');
+        $this->recordResult($mode, $result);
 
         return self::SUCCESS;
     }
@@ -370,6 +382,7 @@ final class VerifyEntryCommand extends Command
 
             $this->line('Type: '.$result->failureType());
             $this->line('Entry: '.$result->entryId());
+            $this->recordResult('full', $result);
 
             return self::FAILURE;
         }
@@ -381,7 +394,7 @@ final class VerifyEntryCommand extends Command
         $this->line("Entries checked: {$result->checked()}");
         $this->info('Ledger integrity OK');
 
-        $this->recordRun('full', $result->checked());
+        $this->recordResult('full', $result);
 
         return self::SUCCESS;
     }
@@ -450,10 +463,12 @@ final class VerifyEntryCommand extends Command
             return $this->verifyLedger($verifier);
         }
 
+        // Only a run that passed over the whole stream is a resume point. A
+        // failed run, or a partial mode's, vouches for nothing before its checkpoint.
         $lastRun = VerificationRun::query()
-            ->where('stream', $this->stream)
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
+            ->forStream($this->stream)
+            ->resumable()
+            ->latestFirst()
             ->first();
 
         $checkpoint = $lastRun?->last_checkpoint_id === null
@@ -466,14 +481,7 @@ final class VerifyEntryCommand extends Command
             return $this->verifyLedger($verifier);
         }
 
-        $result = $verifier->verifyFrom($checkpoint);
-        $exit = $this->reportIncremental($result, 'resume');
-
-        if ($result->isValid()) {
-            $this->recordRun('resume', $result->checked());
-        }
-
-        return $exit;
+        return $this->reportIncremental($verifier->verifyFrom($checkpoint), 'resume');
     }
 
     protected function resumeTableAvailable(): bool
@@ -485,26 +493,51 @@ final class VerifyEntryCommand extends Command
         return Schema::connection($connection)->hasTable($table);
     }
 
-    protected function recordRun(string $mode, int $verifiedCount): void
+    protected function recordResult(string $mode, VerificationResult $result): void
+    {
+        $this->recordRun(
+            $mode,
+            $result->checked(),
+            $result->hasFailed() ? ($result->failureType() ?? 'unknown') : null,
+            $result->entryId(),
+        );
+    }
+
+    /**
+     * Record how verification of the stream went: a pass, or with a failure
+     * code a failure and where it stopped. Only a pass of a mode that walks the
+     * stream from its start carries a checkpoint, the one `--resume` continues from.
+     */
+    protected function recordRun(string $mode, int $verifiedCount, ?string $failureCode = null, ?string $failureId = null): void
     {
         if (! $this->resumeTableAvailable()) {
             return;
         }
 
-        /** @var string|null $lastCheckpointId */
-        $lastCheckpointId = Checkpoint::query()
-            ->where('stream', $this->stream)
-            ->orderByDesc('entry_count')
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
-            ->value('id');
+        $passed = $failureCode === null;
+        $lastCheckpointId = null;
+
+        if ($passed && in_array($mode, VerificationRun::RESUMABLE_MODES, true)) {
+            /** @var string|null $lastCheckpointId */
+            $lastCheckpointId = Checkpoint::query()
+                ->where('stream', $this->stream)
+                ->orderByDesc('entry_count')
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->value('id');
+        }
 
         VerificationRun::create([
             'mode' => $mode,
             'stream' => $this->stream,
             'last_checkpoint_id' => $lastCheckpointId,
             'verified_count' => $verifiedCount,
-            'status' => 'completed',
+            'status' => $passed ? VerificationRun::STATUS_PASSED : VerificationRun::STATUS_FAILED,
+            'started_at' => $this->startedAt,
+            'finished_at' => now(),
+            'failure_code' => $failureCode,
+            'failure_id' => $failureId,
+            'failure_sequence' => $failureId === null ? null : $this->sequenceForEntry($failureId),
         ]);
     }
 
@@ -516,6 +549,7 @@ final class VerifyEntryCommand extends Command
             $this->error('Anchor verification failed.');
             $this->line('Type: '.$result->failureType());
             $this->line('Checkpoint: '.$result->entryId());
+            $this->recordRun('anchors', 0, $result->failureType() ?? 'unknown', $result->entryId());
 
             return self::FAILURE;
         }
