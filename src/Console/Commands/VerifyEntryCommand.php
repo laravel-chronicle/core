@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Chronicle\Console\Commands;
 
+use Carbon\CarbonInterface;
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
@@ -19,7 +20,6 @@ use Chronicle\Verification\VerificationRun;
 use Chronicle\Verification\VerifiesCheckpointSignature;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Schema;
 use JsonException;
@@ -58,7 +58,7 @@ final class VerifyEntryCommand extends Command
     /**
      * When verification of the current stream began, for the run it records.
      */
-    protected ?Carbon $startedAt = null;
+    protected ?CarbonInterface $startedAt = null;
 
     /**
      * @throws JsonException

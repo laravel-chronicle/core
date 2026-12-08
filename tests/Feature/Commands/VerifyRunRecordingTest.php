@@ -2,12 +2,14 @@
 
 declare(strict_types=1);
 
+use Carbon\CarbonImmutable;
 use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Entry\Entry;
 use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Verification\VerificationRun;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -80,6 +82,24 @@ it('records a passed resume run with the entries it checked', function () {
     expect($run->mode)->toBe('resume')
         ->and($run->verified_count)->toBe(3)
         ->and($run->isPassed())->toBeTrue();
+});
+
+it('records a run when the application uses immutable dates', function () {
+    Date::use(CarbonImmutable::class);
+
+    try {
+        recordRunEntries(2);
+
+        $this->artisan('chronicle:verify')->assertExitCode(0);
+
+        $run = VerificationRun::query()->sole();
+
+        expect($run->isPassed())->toBeTrue()
+            ->and($run->started_at)->toBeInstanceOf(CarbonImmutable::class)
+            ->and($run->finished_at)->not->toBeNull();
+    } finally {
+        Date::useDefault();
+    }
 });
 
 it('records a failed run with its reason and position when the ledger is tampered', function () {

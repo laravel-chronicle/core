@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Chronicle\Verification;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
@@ -24,8 +25,8 @@ use Illuminate\Support\Facades\Config;
  * @property string|null $last_checkpoint_id
  * @property int $verified_count
  * @property string $status `completed` (passed) or `failed`
- * @property Carbon|null $started_at
- * @property Carbon|null $finished_at
+ * @property CarbonInterface|null $started_at
+ * @property CarbonInterface|null $finished_at
  * @property string|null $failure_code The verifier's failure code, e.g. `chain_hash_mismatch`
  * @property string|null $failure_id Entry (or checkpoint) the run stopped at
  * @property int|null $failure_sequence Sequence of that entry in the stream, when it is one
