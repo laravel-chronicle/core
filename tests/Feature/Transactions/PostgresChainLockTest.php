@@ -60,7 +60,13 @@ function startConcurrentWriter(): Process
     $config = config('database.connections.chronicle_testing');
 
     $writer = new Process(
-        [PHP_BINARY, __DIR__.'/../../Fixtures/pgsql/chain-writer.php', ChainHashEntry::lockName(DB::connection('chronicle_testing')), (string) RACE_HOLD_MS],
+        [
+            PHP_BINARY,
+            __DIR__.'/../../Fixtures/pgsql/chain-writer.php',
+            ChainHashEntry::lockName(DB::connection('chronicle_testing')),
+            config()->string('chronicle.tables.entries', 'chronicle_entries'),
+            (string) RACE_HOLD_MS,
+        ],
         null,
         [
             'CHRONICLE_RACE_DSN' => "pgsql:host={$config['host']};port={$config['port']};dbname={$config['database']}",
@@ -203,4 +209,53 @@ it('locks only the chain of its own entries table', function () {
 
     expect($free->taken)->toBeTrue()
         ->and($held->taken)->toBeFalse();
+});
+
+it('does not wait for the ledger in another schema of the same database', function () {
+    $db = DB::connection('chronicle_testing');
+    $entries = config()->string('chronicle.tables.entries', 'chronicle_entries');
+    $keys = config()->string('chronicle.tables.subject_keys', 'chronicle_subject_keys');
+
+    // A tenant ledger with the same table names, in a schema of its own.
+    $db->statement('create schema chronicle_tenant');
+
+    try {
+        $db->statement("create table chronicle_tenant.{$entries} (like public.{$entries} including all)");
+        $db->statement("create table chronicle_tenant.{$keys} (like public.{$keys} including all)");
+
+        config(['database.connections.chronicle_tenant' => [
+            ...config('database.connections.chronicle_testing'),
+            'search_path' => 'chronicle_tenant',
+        ]]);
+
+        $tenant = DB::connection('chronicle_tenant');
+
+        // A write that waits for the central ledger's lock fails instead of
+        // blocking until the concurrent writer commits.
+        $tenant->statement("set lock_timeout = '200ms'");
+
+        $writer = startConcurrentWriter();
+
+        config(['chronicle.connection' => 'chronicle_tenant']);
+
+        Chronicle::record()->actor('system')->action('tenant.write')->subject(ref('ledger'))->commit();
+
+        $overlapped = $writer->isRunning();
+
+        $writer->wait();
+
+        expect($writer->isSuccessful())->toBeTrue($writer->getErrorOutput())
+            ->and($overlapped)->toBeTrue()
+            // A table in public keeps the key it always had, so writers on an
+            // older release still exclude this one during a deploy.
+            ->and(ChainHashEntry::lockName($db))->toBe($entries)
+            ->and(ChainHashEntry::lockName($tenant))->toBe("chronicle_tenant.{$entries}")
+            ->and($tenant->table($entries)->pluck('action')->all())->toBe(['tenant.write'])
+            ->and($db->table($entries)->pluck('action')->all())->toBe(['race.concurrent']);
+    } finally {
+        // Teardown rolls the migrations back on Chronicle's connection.
+        config(['chronicle.connection' => 'chronicle_testing']);
+        DB::purge('chronicle_tenant');
+        $db->statement('drop schema chronicle_tenant cascade');
+    }
 });
