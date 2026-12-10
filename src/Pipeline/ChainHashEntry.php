@@ -10,6 +10,8 @@ use Chronicle\Entry\PendingEntry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Hashing\ChainHasher;
 use Chronicle\Streams\StreamName;
+use Chronicle\Streams\StreamSchema;
+use Chronicle\Streams\StreamSchemaChanged;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Carbon;
@@ -83,8 +85,11 @@ final class ChainHashEntry implements EntryProcessor
         }
 
         $stream = $entry->stream();
+        $schema = $entry->streamSchema();
 
-        if ($db->getDriverName() === 'pgsql') {
+        if ($schema !== null) {
+            $head = $this->headBeforeMigrations($db, $stream, $schema);
+        } elseif ($db->getDriverName() === 'pgsql') {
             ['sql' => $sql, 'bindings' => $bindings] = self::advisoryLock($db, $stream);
 
             $db->select($sql, $bindings);
@@ -116,13 +121,48 @@ final class ChainHashEntry implements EntryProcessor
     }
 
     /**
-     * The stream's head, read with a row lock.
+     * Lock and read the head of the default stream on a ledger whose streams
+     * migrations are still to run, the way the code before them did: the
+     * advisory lock on PostgreSQL, then the head row, and no registry row.
+     * Without a `stream` column every entry is one of the default stream.
+     *
+     * The head read locks the entries table against a change of its columns
+     * until the transaction ends, so the schema is looked at once more after
+     * it: when a migration ran in the meantime the write starts over, and when
+     * none did, none can add the column before this entry is committed.
+     *
+     * @throws StreamSchemaChanged
      */
-    protected function lockedHead(string $stream): ?Entry
+    protected function headBeforeMigrations(Connection $db, string $stream, StreamSchema $schema): ?Entry
+    {
+        if (! StreamName::isDefault($stream)) {
+            throw new LogicException('Only the default stream can be written before the streams migrations ran.');
+        }
+
+        if ($db->getDriverName() === 'pgsql') {
+            ['sql' => $sql, 'bindings' => $bindings] = self::advisoryLock($db, $stream);
+
+            $db->select($sql, $bindings);
+        }
+
+        $head = $this->lockedHead($schema->streamColumn ? $stream : null);
+
+        if (! StreamSchema::inspect($db)->equals($schema)) {
+            throw new StreamSchemaChanged;
+        }
+
+        return $head;
+    }
+
+    /**
+     * The stream's head, read with a row lock. Without a stream, the head of
+     * a ledger that has no `stream` column yet.
+     */
+    protected function lockedHead(?string $stream): ?Entry
     {
         /** @var Entry|null $head */
         $head = Chronicle::newEntryQuery()
-            ->where('stream', $stream)
+            ->when($stream !== null, fn ($query) => $query->where('stream', $stream))
             ->orderByDesc('sequence')
             ->lockForUpdate()
             ->first(['sequence', 'chain_hash']);

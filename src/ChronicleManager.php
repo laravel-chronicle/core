@@ -31,6 +31,7 @@ use Chronicle\Storage\NullDriver;
 use Chronicle\Storage\QueuedDriver;
 use Chronicle\Streams\LedgerStream;
 use Chronicle\Streams\StreamName;
+use Chronicle\Streams\StreamSchema;
 use Chronicle\Support\ResolvedReference;
 use Chronicle\Testing\ChronicleAssertions;
 use Chronicle\Transaction\ChronicleTransaction;
@@ -510,13 +511,16 @@ class ChronicleManager
      * SERIALIZABLE transaction: the snapshot was taken at that transaction's
      * first statement, so every attempt reads the same stale head and loses.
      *
+     * A ledger whose streams migrations are still to run is written the way
+     * its schema expects, see StreamSchema::writing().
+     *
      * @throws Throwable
      */
     protected function appendToChain(ConnectionInterface $db, EntryPipeline $append, PendingEntry $entry): void
     {
         for ($attempt = 1; ; $attempt++) {
             try {
-                $db->transaction(fn () => $append->process($entry));
+                StreamSchema::writing($db, $entry, fn () => $db->transaction(fn () => $append->process($entry)));
 
                 return;
             } catch (UniqueConstraintViolationException $e) {

@@ -41,7 +41,16 @@ final class DatabaseDriver implements StorageDriver
 
         $attributes = $this->toEntryAttributes($entry);
 
-        $db->table($table)->insert($attributes);
+        $row = $attributes;
+
+        // A ledger whose streams migration is still to run has no `stream`
+        // column: the entry is one of the default stream, which is what the
+        // column defaults to once it is added.
+        if (($entry['without_stream_column'] ?? false) === true) {
+            unset($row['stream']);
+        }
+
+        $db->table($table)->insert($row);
 
         $class = Chronicle::entryModel();
         $model = new $class;

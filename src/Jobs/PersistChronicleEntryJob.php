@@ -10,6 +10,7 @@ use Chronicle\Events\EntryRecorded;
 use Chronicle\Pipeline\ChainHashEntry;
 use Chronicle\Storage\DatabaseDriver;
 use Chronicle\Streams\StreamName;
+use Chronicle\Streams\StreamSchema;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Config;
@@ -106,22 +107,24 @@ final class PersistChronicleEntryJob implements ShouldQueue
         /** @var string|null $connection */
         $connection = Config::get('chronicle.connection');
 
-        $stored = DB::connection($connection)->transaction(function () use ($chainHasher, $dbDriver): Entry {
-            $entry = new PendingEntry($this->attributes);
+        $db = DB::connection($connection);
 
-            /** @var array<string, mixed> $payload */
-            $payload = $this->attributes['payload'];
+        $entry = new PendingEntry($this->attributes);
 
-            /** @var string $payloadHash */
-            $payloadHash = $this->attributes['payload_hash'];
+        /** @var array<string, mixed> $payload */
+        $payload = $this->attributes['payload'];
 
-            $entry->setPayload($payload);
-            $entry->setPayloadHash($payloadHash);
+        /** @var string $payloadHash */
+        $payloadHash = $this->attributes['payload_hash'];
 
-            $entry = $chainHasher->process($entry);
+        $entry->setPayload($payload);
+        $entry->setPayloadHash($payloadHash);
 
-            return $dbDriver->store($entry->toDatabasePayload());
-        });
+        // Written again the way the schema expects when the streams migrations
+        // are still to run, see StreamSchema::writing().
+        $stored = StreamSchema::writing($db, $entry, fn (): Entry => $db->transaction(
+            fn (): Entry => $dbDriver->store($chainHasher->process($entry)->toDatabasePayload())
+        ));
 
         // Dispatched after the transaction so a throwing listener fails the job
         // without rolling back the entry. With tries = 1 nothing would retry it.

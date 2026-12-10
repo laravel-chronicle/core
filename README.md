@@ -310,8 +310,7 @@ Two further migrations follow it. `create_chronicle_streams_table` creates the s
 fills it from the streams of the entries and checkpoints that exist (`default` included), dated by
 their oldest row; running it again is harmless. `add_stream_created_at_index_to_chronicle_entries`
 indexes the entries by `(stream, created_at)`, which statistics of one stream over a date range
-read (`CREATE INDEX CONCURRENTLY` on PostgreSQL). Run both with the first: the write path inserts
-into the registry, so a deployment that has the new code but not the table fails its writes.
+read (`CREATE INDEX CONCURRENTLY` on PostgreSQL). Run both with the first.
 Writers still running the previous code during a rolling deploy remain safe: on PostgreSQL the
 advisory lock of the default stream is unchanged, and on MySQL the head lock they take is still
 taken by the new code too. They do not register a stream, so a *named* stream first written by
@@ -322,6 +321,16 @@ Deploy the migration and the new package version together: code that predates st
 know about the per-stream index. `down()` restores the single-chain schema, but refuses while any
 stream other than `default` holds entries, because their sequences repeat the default stream's.
 The migration is safe to run again if it was interrupted.
+
+A deploy that switches the code before it migrates keeps recording. A write that fails because the
+`stream` column or the registry table is not there yet is made again the way the schema as it is
+expects: an entry of the default stream is appended to the single chain the ledger has, exactly as
+the previous release wrote it, and belongs to the `default` stream once the migrations ran. Each
+such write costs a failed statement and a look at the schema first, so do not leave the ledger
+there. An entry of a *named* stream cannot be written before the migrations and throws
+`StreamsNotMigratedException`, which names the migrations to run; with the queued driver the job
+fails with it. Only recording is covered: `chronicle:verify`, checkpoints, exports and the other
+commands need the migrated schema.
 
 To move to per-tenant streams after upgrading, point new writes at tenant streams with a resolver.
 The entries already in the `default` stream stay there and keep verifying as one chain.

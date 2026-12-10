@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Entry;
 
 use Chronicle\Streams\StreamName;
+use Chronicle\Streams\StreamSchema;
 
 /**
  * Represents an audit entry currently being processed
@@ -48,6 +49,12 @@ final class PendingEntry
      * Checkpoint identifier.
      */
     protected ?string $checkpointId = null;
+
+    /**
+     * The schema to write to while a streams migration is still to run. Null
+     * on a migrated ledger, and until a write found otherwise.
+     */
+    protected ?StreamSchema $streamSchema = null;
 
     /**
      * Create a new pending entry.
@@ -173,11 +180,48 @@ final class PendingEntry
     }
 
     /**
+     * Write this entry to the schema as it is while a streams migration is
+     * still to run, or (null) to the migrated schema.
+     *
+     * @internal
+     */
+    public function onStreamSchema(?StreamSchema $schema): void
+    {
+        $this->streamSchema = $schema;
+    }
+
+    /**
+     * @internal
+     */
+    public function streamSchema(): ?StreamSchema
+    {
+        return $this->streamSchema;
+    }
+
+    /**
      * Convert a pending entry into a database payload.
+     *
+     * `without_stream_column` is present, and true, only while the entries
+     * table has no `stream` column yet: the database driver then leaves the
+     * column out of the insert.
      *
      * @return array<string, mixed>
      */
     public function toDatabasePayload(): array
+    {
+        $payload = $this->databasePayload();
+
+        if ($this->streamSchema !== null && ! $this->streamSchema->streamColumn) {
+            $payload['without_stream_column'] = true;
+        }
+
+        return $payload;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function databasePayload(): array
     {
         return array_merge($this->attributes, [
             'payload' => $this->payload,
