@@ -60,10 +60,13 @@ return new class extends Migration
         $grammar = $db->getSchemaGrammar();
 
         // A concurrent build that failed leaves an INVALID index behind, which
-        // IF NOT EXISTS would then skip. Drop it so the build starts over.
+        // IF NOT EXISTS would then skip. Drop it so the build starts over. The
+        // index is looked up the way the statements below name it, on the
+        // connection's search_path: another schema of the database may hold a
+        // ledger with an index of the same name, which is not this one.
         $invalid = $db->selectOne(
-            'select 1 from pg_class c join pg_index i on i.indexrelid = c.oid where c.relname = ? and not i.indisvalid',
-            [$index],
+            'select 1 from pg_index i where i.indexrelid = to_regclass(?) and not i.indisvalid',
+            [$grammar->wrap($index)],
         );
 
         if ($invalid !== null) {

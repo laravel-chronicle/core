@@ -25,7 +25,10 @@ use Illuminate\Support\Facades\Schema;
  *   streams never repeat, and a checkpoint can still find its head by hash.
  *
  * The column carries a constant default, so adding it is a metadata-only change
- * on PostgreSQL 11+ and MySQL 8.0.12+ (no table rewrite). The new unique index is
+ * on PostgreSQL 11+ and MySQL 8.0.12+ (no table rewrite). On the entries table
+ * it is added as the last column for that reason: MySQL before 8.0.29 adds a
+ * column instantly only at the end of a table. The checkpoints table is small,
+ * and keeps the column next to `chain_hash`. The new unique index is
  * built before the old one is dropped, so the table is never without one; on
  * PostgreSQL it is built CONCURRENTLY, which is why this migration does not run
  * in a transaction. Every step checks what exists first, so a failed run can
@@ -63,8 +66,11 @@ return new class extends Migration
         $schema = Schema::connection($this->getConnection());
 
         if (! $schema->hasColumn($entries, 'stream')) {
+            // Appended as the last column: MySQL 8.0.12 to 8.0.28 can only add a
+            // column instantly at the end of the table, and rebuild the table
+            // for one placed with after().
             $schema->table($entries, function (Blueprint $table) {
-                $this->streamColumn($table)->after('chain_hash');
+                $this->streamColumn($table);
             });
         }
 
@@ -205,10 +211,13 @@ return new class extends Migration
         $quotedIndex = $grammar->wrap($index);
 
         // A concurrent build that failed leaves an INVALID index behind, which
-        // IF NOT EXISTS would then skip. Drop it so the build starts over.
+        // IF NOT EXISTS would then skip. Drop it so the build starts over. The
+        // index is looked up the way the statements below name it, on the
+        // connection's search_path: another schema of the database may hold a
+        // ledger with an index of the same name, which is not this one.
         $invalid = $db->selectOne(
-            'select 1 from pg_class c join pg_index i on i.indexrelid = c.oid where c.relname = ? and not i.indisvalid',
-            [$index],
+            'select 1 from pg_index i where i.indexrelid = to_regclass(?) and not i.indisvalid',
+            [$quotedIndex],
         );
 
         if ($invalid !== null) {

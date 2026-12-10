@@ -120,3 +120,44 @@ it('refuses to roll back while another stream holds entries', function () {
     dropEntryDateIndex();
     streamsMigrationFile()->down();
 })->throws(RuntimeException::class, 'streams other than "default"');
+
+it('leaves its own index alone when another schema holds an invalid one of the same name', function (string $file, string $index) {
+    $db = DB::connection();
+
+    if ($db->getDriverName() !== 'pgsql') {
+        $this->markTestSkipped('Only PostgreSQL builds an index concurrently and can leave an INVALID one behind.');
+    }
+
+    $oid = fn (): mixed => $db->selectOne('select to_regclass(?)::oid as oid', ['"'.$index.'"'])->oid;
+    $own = $oid();
+
+    // A second ledger in a schema of its own, whose concurrent build failed.
+    // The test runs in a transaction, where nothing builds concurrently, so
+    // the index is marked INVALID in the catalog, as a failed build leaves it.
+    $db->statement('create schema chronicle_other');
+
+    try {
+        $db->statement('create table chronicle_other.chronicle_entries (stream text, sequence bigint, created_at timestamp)');
+        $db->statement("create index \"{$index}\" on chronicle_other.chronicle_entries (stream, sequence)");
+        $db->statement('update pg_index set indisvalid = false where indexrelid = ?::regclass', ["chronicle_other.\"{$index}\""]);
+
+        $invalid = $db->selectOne(
+            'select count(*) as total from pg_class c join pg_index i on i.indexrelid = c.oid where c.relname = ? and not i.indisvalid',
+            [$index],
+        );
+
+        /** @var Migration $migration */
+        $migration = require __DIR__.'/../../../database/migrations/'.$file;
+        $migration->up();
+
+        expect((int) $invalid->total)->toBe(1)
+            ->and($own)->not->toBeNull()
+            // Dropped and built again, the index would have a new oid.
+            ->and($oid())->toBe($own);
+    } finally {
+        $db->statement('drop schema chronicle_other cascade');
+    }
+})->with([
+    'stream sequence' => ['2026_06_06_000008_add_stream_to_chronicle_tables.php', 'chronicle_entries_stream_sequence_unique'],
+    'stream created_at' => ['2026_06_06_000010_add_stream_created_at_index_to_chronicle_entries.php', 'chronicle_entries_stream_created_at_index'],
+]);
