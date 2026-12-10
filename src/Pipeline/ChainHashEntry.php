@@ -9,6 +9,7 @@ use Chronicle\Entry\Entry;
 use Chronicle\Entry\PendingEntry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Hashing\ChainHasher;
+use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -22,8 +23,9 @@ use LogicException;
  * lock on the head re-reads that same row once it is released, not the entry
  * committed in the meantime, and so takes the same sequence. On an empty ledger
  * there is no row to lock at all. A transaction-level advisory lock is taken
- * first there, keyed on the entries table, so the head is read only after the
- * previous writer committed. It is held until the transaction ends.
+ * first there, keyed on the entries table PostgreSQL resolves and its schema,
+ * so the head is read only after the previous writer committed. It is held
+ * until the transaction ends.
  *
  * Both locks assume READ COMMITTED, the default on PostgreSQL, where every
  * statement reads the latest committed data. Under REPEATABLE READ or
@@ -37,6 +39,12 @@ use LogicException;
  */
 final class ChainHashEntry implements EntryProcessor
 {
+    /**
+     * The lock key for the entries table PostgreSQL resolves for the bound name:
+     * `schema.table`, or the bare table name in `public`.
+     */
+    private const LOCK_KEY = "(select case when n.nspname = 'public' then c.relname else n.nspname || '.' || c.relname end from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = ?::regclass)";
+
     protected ChainHasher $hasher;
 
     public function __construct(ChainHasher $hasher)
@@ -58,7 +66,7 @@ final class ChainHashEntry implements EntryProcessor
         }
 
         if ($db->getDriverName() === 'pgsql') {
-            $db->select('select pg_advisory_xact_lock(hashtext(?))', [self::lockName($db)]);
+            $db->select('select pg_advisory_xact_lock(hashtext('.self::LOCK_KEY.'))', [self::table($db)]);
         }
 
         /** @var Entry|null $head */
@@ -85,14 +93,33 @@ final class ChainHashEntry implements EntryProcessor
     }
 
     /**
-     * Name the advisory lock is keyed on: the entries table as the connection
-     * sees it, prefix included. Two applications, or two Chronicle ledgers, in
-     * one database lock only their own chain.
+     * Name the PostgreSQL advisory lock is keyed on: the entries table the
+     * connection resolves, prefix included, as `schema.table`. An advisory lock
+     * is scoped to the database, not the schema, so two applications or two
+     * Chronicle ledgers in one database, in one schema or in several, lock only
+     * their own chain. A table in `public` keeps the bare name it was keyed on
+     * before the schema was part of the key, so writers on an older release
+     * still exclude newer ones during a deploy.
+     *
+     * @internal
      */
     public static function lockName(ConnectionInterface $db): string
     {
-        $prefix = method_exists($db, 'getTablePrefix') ? $db->getTablePrefix() : '';
+        /** @var object{name: string} $row */
+        $row = $db->selectOne('select '.self::LOCK_KEY.' as name', [self::table($db)]);
 
-        return (is_string($prefix) ? $prefix : '').Config::string('chronicle.tables.entries', 'chronicle_entries');
+        return $row->name;
+    }
+
+    /**
+     * The entries table as the connection writes it in SQL: prefixed and quoted,
+     * with its schema if the configured name has one, else found on the
+     * connection's search_path.
+     */
+    private static function table(ConnectionInterface $db): string
+    {
+        $table = Config::string('chronicle.tables.entries', 'chronicle_entries');
+
+        return $db instanceof Connection ? $db->getQueryGrammar()->wrapTable($table) : $table;
     }
 }

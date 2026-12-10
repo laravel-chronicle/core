@@ -16,6 +16,7 @@ use Chronicle\Pipeline\HashPayload;
 use Chronicle\Pipeline\PersistEntry;
 use Chronicle\Pipeline\RunExtensions;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Query\Grammars\PostgresGrammar;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
@@ -244,9 +245,12 @@ it('takes the chain advisory lock on the entries table before reading the head o
     $connection->shouldReceive('transactionLevel')->andReturn(1);
     $connection->shouldReceive('getDriverName')->andReturn('pgsql');
     $connection->shouldReceive('getTablePrefix')->andReturn('app_');
+    $connection->shouldReceive('getQueryGrammar')->andReturn(new PostgresGrammar($connection));
+    // Keyed on the table PostgreSQL resolves for the prefixed name, schema
+    // included: see PostgresChainLockTest for two schemas in one database.
     $connection->shouldReceive('select')
         ->once()
-        ->with('select pg_advisory_xact_lock(hashtext(?))', ['app_chronicle_entries'])
+        ->with(Mockery::on(fn (string $sql): bool => str_starts_with($sql, 'select pg_advisory_xact_lock(hashtext(') && str_contains($sql, '?::regclass')), ['"app_chronicle_entries"'])
         ->andThrow(new RuntimeException('lock taken'));
 
     $databases = DB::getFacadeRoot();
