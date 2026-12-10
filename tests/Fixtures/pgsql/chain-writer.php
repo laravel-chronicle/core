@@ -6,11 +6,11 @@ declare(strict_types=1);
  * A concurrent Chronicle writer on PostgreSQL, in a process of its own.
  *
  * It does what ChainHashEntry and the database driver do in one transaction -
- * take the advisory lock on the entries table, read the head with a row lock,
+ * take the advisory lock on the given key, read the head with a row lock,
  * append the next entry - then prints "appended", holds the transaction open
  * for the given number of milliseconds and commits.
  *
- * Usage: php chain-writer.php <entries table> <hold ms>
+ * Usage: php chain-writer.php <lock key> <entries table> <hold ms>
  * Connection: CHRONICLE_RACE_DSN, CHRONICLE_RACE_USERNAME, CHRONICLE_RACE_PASSWORD.
  */
 
@@ -19,7 +19,7 @@ use Illuminate\Support\Str;
 
 require __DIR__.'/../../../vendor/autoload.php';
 
-[, $table, $holdMs] = $argv;
+[, $lockKey, $table, $holdMs] = $argv;
 
 $pdo = new PDO(
     (string) getenv('CHRONICLE_RACE_DSN'),
@@ -30,7 +30,7 @@ $pdo = new PDO(
 
 $pdo->beginTransaction();
 
-$pdo->prepare('select pg_advisory_xact_lock(hashtext(?))')->execute([$table]);
+$pdo->prepare('select pg_advisory_xact_lock(hashtext(?))')->execute([$lockKey]);
 
 $head = $pdo->query("select sequence, chain_hash from \"{$table}\" order by sequence desc limit 1 for update")
     ->fetch(PDO::FETCH_ASSOC);

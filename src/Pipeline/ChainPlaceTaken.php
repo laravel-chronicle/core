@@ -61,7 +61,8 @@ final class ChainPlaceTaken
     private static function markers(ConnectionInterface $db): array
     {
         $table = Config::string('chronicle.tables.entries', 'chronicle_entries');
-        $prefixed = ChainHashEntry::lockName($db);
+        $prefix = method_exists($db, 'getTablePrefix') ? $db->getTablePrefix() : '';
+        $prefixed = (is_string($prefix) ? $prefix : '').$table;
 
         $markers = [];
 
