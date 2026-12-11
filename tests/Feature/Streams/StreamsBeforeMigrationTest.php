@@ -253,6 +253,57 @@ it('starts over on the migrated schema when a migration ran while the entry was 
         ->and(Chronicle::streams())->toBe(['default']);
 });
 
+it('still records when both migrations ran, one after the other, while the entry was on its way', function () {
+    rollBackStreamMigrations();
+
+    $db = DB::connection();
+
+    $entry = new PendingEntry(validEntryPayload());
+    $entry->setPayload(['action' => 'mid.both.migrations']);
+    $entry->setPayloadHash(str_repeat('a', 64));
+
+    $passes = 0;
+
+    $stored = StreamSchema::writing($db, $entry, function () use ($db, $entry, &$passes): Entry {
+        $passes++;
+
+        // Each migration lands just as the write falls back to the schema
+        // it saw without it.
+        if ($passes === 2) {
+            streamMigration(STREAM_MIGRATIONS[0])->up();
+            leaveTransactionEndedBySchemaChange();
+        }
+
+        if ($passes === 4) {
+            streamMigration(STREAM_MIGRATIONS[1])->up();
+            streamMigration(STREAM_MIGRATIONS[2])->up();
+            leaveTransactionEndedBySchemaChange();
+        }
+
+        return $db->transaction(
+            fn (): Entry => app(DatabaseDriver::class)->store(app(ChainHashEntry::class)->process($entry)->toDatabasePayload())
+        );
+    });
+
+    // PostgreSQL orders a stream's writers with an advisory lock and reads
+    // the registry only for a stream's first entry, so a ledger that has
+    // entries never meets the missing registry there: the write that follows
+    // the column migration already succeeds, and the registry comes after.
+    if ($db->getDriverName() === 'pgsql') {
+        expect($passes)->toBe(3);
+
+        streamMigration(STREAM_MIGRATIONS[1])->up();
+        streamMigration(STREAM_MIGRATIONS[2])->up();
+    } else {
+        expect($passes)->toBe(5);
+    }
+
+    expect($entry->streamSchema())->toBeNull()
+        ->and((int) $stored->sequence)->toBe(2)
+        ->and(DB::table('chronicle_entries')->where('id', $stored->id)->value('stream'))->toBe('default')
+        ->and(Chronicle::streams())->toBe(['default']);
+});
+
 it('inspects nothing and rethrows a database error on a migrated ledger', function () {
     $db = DB::connection();
     $entry = new PendingEntry(validEntryPayload());

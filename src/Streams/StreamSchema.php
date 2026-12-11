@@ -40,10 +40,12 @@ final class StreamSchema
     public const REGISTRY_MIGRATION = 'create_chronicle_streams_table';
 
     /**
-     * A migration can land between two passes; it cannot do so more often
-     * than there are migrations.
+     * A migration that lands while a write is on its way costs two passes:
+     * the one that fails on the schema as it was, and the one that sees the
+     * migration land behind the head lock. With both landing during one
+     * write, the write that succeeds is the fifth.
      */
-    private const PASSES = 4;
+    private const PASSES = 5;
 
     public function __construct(
         public readonly bool $streamColumn,
