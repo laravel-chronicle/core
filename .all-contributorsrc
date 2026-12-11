@@ -99,6 +99,15 @@
       "contributions": [
         "bug"
       ]
+    },
+    {
+      "login": "hackable",
+      "name": "rohan",
+      "avatar_url": "https://avatars.githubusercontent.com/u/824855?v=4",
+      "profile": "https://github.com/hackable",
+      "contributions": [
+        "code"
+      ]
     }
   ]
 }
