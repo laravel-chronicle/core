@@ -162,9 +162,11 @@ it('writes again inside a caller transaction without aborting it', function () {
 });
 
 it('keeps the caller\'s own work when a write in its transaction is tried again', function () {
+    // Temporary, and keyed inline: MySQL commits the test's transaction on any
+    // other DDL, an added index included.
     Schema::create('chronicle_test_invoices', function (Blueprint $table) {
-        $table->id();
-        $table->string('number')->unique();
+        $table->temporary();
+        $table->string('number')->primary();
     });
 
     recordEntry('chain.first');
@@ -217,9 +219,11 @@ it('does not try again on a duplicate entry id', function () {
 });
 
 it('does not try again when an EntryRecorded listener breaks its own unique index', function () {
+    // Temporary, and keyed inline: MySQL commits the test's transaction on any
+    // other DDL, an added index included.
     Schema::create('chronicle_test_receipts', function (Blueprint $table) {
-        $table->id();
-        $table->unsignedBigInteger('sequence')->unique();
+        $table->temporary();
+        $table->unsignedBigInteger('sequence')->primary();
     });
 
     $calls = 0;

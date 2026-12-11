@@ -126,10 +126,59 @@ jobs:
       - name: Execute tests
         run: vendor/bin/pest --ci tests/Feature/Transactions
 
+  test-mysql:
+    name: MySQL - P8.4 - L13.*
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: chronicle_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CHRONICLE_PRIVATE_KEY: 'RcSfC2MuYTPnkrL/MIA4/l/sAjirGXXIFXZEPokdwh1Lcz+SvNE7bjvgCsDotjnlHfJyZ4XW/kUXemtoyaa92Q=='
+      CHRONICLE_PUBLIC_KEY: 'S3M/krzRO2474ArA6LY55R3ycmeF1v5FF3praMmmvdk='
+      CHRONICLE_TEST_DB_CONNECTION: mysql
+      CHRONICLE_TEST_DB_HOST: 127.0.0.1
+      CHRONICLE_TEST_DB_PORT: 3306
+      CHRONICLE_TEST_DB_DATABASE: chronicle_test
+      CHRONICLE_TEST_DB_USERNAME: root
+      CHRONICLE_TEST_DB_PASSWORD: root
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 #v2
+        with:
+          php-version: 8.4
+          extensions: sodium, pdo_mysql
+          coverage: none
+
+      - name: Install dependencies
+        run: |
+          composer require "laravel/framework:13.*" "orchestra/testbench:11.*" --no-interaction --no-update
+          composer update --prefer-stable --prefer-dist --no-interaction
+
+      # The chain-write tests, and a migrate/rollback round trip: InnoDB backs
+      # foreign keys with indexes, which the other drivers do not (#294). The
+      # rest of the suite targets SQLite.
+      - name: Execute tests
+        run: vendor/bin/pest --ci tests/Feature/Transactions tests/Feature/Infrastructure/MigrationRollbackSemanticsTest.php
+
   ci-passed:
     name: CI passed
     if: always()
-    needs: [validate, test, test-pgsql]
+    needs: [validate, test, test-pgsql, test-mysql]
     runs-on: ubuntu-latest
     steps:
       - name: Fail unless every job passed
