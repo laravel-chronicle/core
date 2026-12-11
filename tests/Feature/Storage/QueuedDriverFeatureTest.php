@@ -7,6 +7,8 @@ use Chronicle\Events\EntryRecorded;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Jobs\PersistChronicleEntryJob;
 use Chronicle\Storage\QueuedDriver;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 
@@ -91,4 +93,37 @@ it('computes a valid chain hash when the job runs synchronously', function () {
 
     $expectedSecondChain = hash('sha256', $first->chain_hash.$second->payload_hash);
     expect($second->chain_hash)->toBe($expectedSecondChain);
+});
+
+it('serializes overlapping MySQL queue appends until the write commits or fails', function () {
+    if (DB::connection()->getDriverName() !== 'mysql') {
+        $this->markTestSkipped('Requires two MySQL sessions.');
+    }
+
+    config(['chronicle.connection' => 'chronicle_testing', 'chronicle.tables.entries' => 'entries']);
+    $writer = DB::connection('chronicle_testing');
+    $writer->setTablePrefix('chronicle_');
+    $peer = DB::connection();
+    $lock = 'chronicle:'.sha1($writer->getDatabaseName().'.chronicle_entries');
+    $heldDuringInsert = [];
+    $writer->beforeExecuting(function (string $sql) use ($peer, $lock, &$heldDuringInsert) {
+        if (str_starts_with($sql, 'insert into `chronicle_entries`')) {
+            $heldDuringInsert[] = (int) $peer->scalar('SELECT IS_FREE_LOCK(?)', [$lock]);
+        }
+    });
+
+    $payload = validEntryPayload();
+    $job = new PersistChronicleEntryJob($payload);
+    try {
+        app()->call([$job, 'handle']);
+        expect((int) $peer->scalar('SELECT IS_FREE_LOCK(?)', [$lock]))->toBe(1);
+        expect(fn () => app()->call([$job, 'handle']))->toThrow(UniqueConstraintViolationException::class);
+        expect($heldDuringInsert)->toBe([0, 0])
+            ->and((int) $peer->scalar('SELECT IS_FREE_LOCK(?)', [$lock]))->toBe(1)
+            ->and($writer->table('entries')->where('id', $payload['id'])->count())->toBe(1);
+    } finally {
+        $writer->table('entries')->where('id', $payload['id'])->delete();
+        $writer->setTablePrefix('');
+        config(['chronicle.tables.entries' => 'chronicle_entries']);
+    }
 });

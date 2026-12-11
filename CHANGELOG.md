@@ -12,6 +12,8 @@ breaking changes between any two versions - see upgrade notes per version.
 
 ### Fixed
 
+- On MySQL, concurrent queued writes that own their transaction take a per-ledger writer lock before reading the head. This avoids deadlocks between those jobs. Synchronous writes and jobs inside an existing transaction can still contend with them.
+
 - Two Chronicle ledgers in one PostgreSQL database, one per schema, no longer block each other. The chain's advisory lock was keyed on the entries table name alone, and an advisory lock is scoped to the database, not the schema, so a write to a tenant ledger in `tenant_x.chronicle_entries` waited for every open transaction that had written to `public.chronicle_entries`, and inside a test wrapped in a transaction it waited forever, with no error. The key is now the table PostgreSQL resolves for the connection, schema included: `tenant_x.chronicle_entries`. A table in `public` keeps the key it had (`chronicle_entries`, connection prefix included), so for most installs nothing changes and writers on an older release still exclude newer ones during a deploy. A ledger in another schema gets a new key: run the upgrade without overlapping old and new writers, or expect a queued write that loses the race in that window to land in `failed_jobs`. Fixes #283, reported by @Jaspur.
 
 ---

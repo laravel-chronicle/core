@@ -14,6 +14,7 @@ use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -82,22 +83,38 @@ final class PersistChronicleEntryJob implements ShouldQueue
         /** @var string|null $connection */
         $connection = Config::get('chronicle.connection');
 
-        $stored = DB::connection($connection)->transaction(function () use ($chainHasher, $dbDriver): Entry {
-            $entry = new PendingEntry($this->attributes);
+        $db = DB::connection($connection);
+        $lock = null;
+        if ($db->getDriverName() === 'mysql' && $db->transactionLevel() === 0) {
+            $table = $db->getTablePrefix().Config::string('chronicle.tables.entries', 'chronicle_entries');
+            $lock = 'chronicle:'.sha1($db->getDatabaseName().'.'.$table);
+            if (! in_array($db->scalar('SELECT GET_LOCK(?, 30)', [$lock], false), [1, '1'], true)) {
+                throw new RuntimeException('Could not acquire the Chronicle ledger writer lock.');
+            }
+        }
 
-            /** @var array<string, mixed> $payload */
-            $payload = $this->attributes['payload'];
+        try {
+            $stored = $db->transaction(function () use ($chainHasher, $dbDriver): Entry {
+                $entry = new PendingEntry($this->attributes);
 
-            /** @var string $payloadHash */
-            $payloadHash = $this->attributes['payload_hash'];
+                /** @var array<string, mixed> $payload */
+                $payload = $this->attributes['payload'];
 
-            $entry->setPayload($payload);
-            $entry->setPayloadHash($payloadHash);
+                /** @var string $payloadHash */
+                $payloadHash = $this->attributes['payload_hash'];
 
-            $entry = $chainHasher->process($entry);
+                $entry->setPayload($payload);
+                $entry->setPayloadHash($payloadHash);
 
-            return $dbDriver->store($entry->toDatabasePayload());
-        });
+                $entry = $chainHasher->process($entry);
+
+                return $dbDriver->store($entry->toDatabasePayload());
+            });
+        } finally {
+            if ($lock !== null) {
+                $db->scalar('SELECT RELEASE_LOCK(?)', [$lock], false);
+            }
+        }
 
         // Dispatched after the transaction so a throwing listener fails the job
         // without rolling back the entry. With tries = 1 nothing would retry it.
