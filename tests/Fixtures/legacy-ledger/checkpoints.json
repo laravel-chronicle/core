@@ -1,0 +1,26 @@
+[
+    {
+        "id": "01M98R2M21P1DS9V5T8VXWHQFS",
+        "chain_hash": "932c8b9d45d28e4ef30e9eeb00b8696805b3a373329cd24a092cb24a0655320f",
+        "signature": "GgctHo3zmGdwn6glOZtdGnJkw7rLaY3vStquDB2luAGvwJ6x1jsoKl7qm2TpEAfCA6PRk78mV/XVXJV+Yx0sBw==",
+        "algorithm": "ed25519",
+        "key_id": "chronicle-dev-key",
+        "metadata": null,
+        "created_at": "2026-12-07 17:15:58",
+        "head_id": "01M98R2M1ZQ6MVFA970TFS7DQJ",
+        "entry_count": 3,
+        "previous_checkpoint_id": null
+    },
+    {
+        "id": "01M98R2M232313FP40F77SQCM0",
+        "chain_hash": "ba2d3ff5116b80f88f9b829d339de463a13bb594a312b79aa8ff455b17e1a1af",
+        "signature": "q2aguS69wDNs3PWUlAiQjJp4L2OJDptv7bOwWfn3zF9jl07YHMi5Q7Mg7JIYpj/RuMsTzZ1kWUnJw6tk5kGOCQ==",
+        "algorithm": "ed25519",
+        "key_id": "chronicle-dev-key",
+        "metadata": null,
+        "created_at": "2026-12-07 17:15:58",
+        "head_id": "01M98R2M232313FP40F77SQCKZ",
+        "entry_count": 6,
+        "previous_checkpoint_id": "01M98R2M21P1DS9V5T8VXWHQFS"
+    }
+]

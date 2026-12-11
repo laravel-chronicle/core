@@ -10,6 +10,7 @@ use Chronicle\Contracts\StorageDriver;
 use Chronicle\Entry\Entry;
 use Chronicle\Entry\EntryBuilder;
 use Chronicle\Query\LedgerQuery;
+use Chronicle\Streams\LedgerStream;
 use Chronicle\Support\ResolvedReference;
 use Chronicle\Testing\ChronicleAssertions;
 use Chronicle\Transaction\ChronicleTransaction;
@@ -35,6 +36,9 @@ use Illuminate\Support\Facades\Facade;
  * from Laravel's service container.
  *
  * @method static EntryBuilder record()
+ * @method static LedgerStream stream(string $name)
+ * @method static list<string> streams()
+ * @method static string resolveStream(array<string, mixed> $payload)
  * @method static void extendDriver(string $name, callable $factory)
  * @method static void extendEntry(EntryExtension|string $extension)
  * @method static ChronicleTransaction|mixed transaction(?callable $callback = null)

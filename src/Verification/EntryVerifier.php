@@ -48,9 +48,10 @@ final class EntryVerifier
 
         /** @var string $previousChainHash */
         $previousChainHash = Chronicle::newEntryQuery()
+            ->where('stream', $entry->stream)
             ->where('sequence', '<', $entry->sequence)
             ->orderByDesc('sequence')
-            ->value('chain_hash') ?? ChainHasher::GENESIS;
+            ->value('chain_hash') ?? ChainHasher::genesis($entry->stream);
 
         $expectedChainHash = $this->chainHasher->hash($previousChainHash, $entry->payload_hash);
 

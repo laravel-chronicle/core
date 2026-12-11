@@ -95,11 +95,14 @@ return [
         | FIFO Message Group
         |----------------------------------------------------------------------
         |
-        | The SQS message group every entry is dispatched under on a FIFO queue.
-        | FIFO queues order messages only within a group, and the hash chain is
-        | one global sequence, so this MUST be a single stable value - anything
-        | that varies per entry would let entries persist out of order. Change it
-        | only to namespace separate ledgers that share one queue.
+        | The SQS message group entries are dispatched under on a FIFO queue.
+        | FIFO queues order messages only within a group, and a hash chain is one
+        | sequence, so this MUST be a single stable value per stream - anything
+        | that varies per entry would let entries persist out of order. Entries of
+        | the default stream are dispatched under exactly this value; entries of
+        | any other stream under this value, ":" and the stream name, so streams
+        | are ordered independently and persist in parallel. Change it only to
+        | namespace separate ledgers that share one queue.
         |
         | Must satisfy SQS's own rules for a group ID: at most 128 characters of
         | alphanumerics and punctuation, with no whitespace.
@@ -111,6 +114,26 @@ return [
         |
         */
         'message_group' => env('CHRONICLE_QUEUE_MESSAGE_GROUP', 'chronicle'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Streams
+    |--------------------------------------------------------------------------
+    |
+    | Every entry belongs to a stream, and every stream is its own hash chain
+    | with its own sequence, checkpoints, exports and verification. Entries
+    | written without naming one go to the `default` stream, the single chain of
+    | a ledger without streams. Name one with Chronicle::stream('tenant:12').
+    |
+    | `resolver` is an optional class implementing
+    | Chronicle\Contracts\StreamResolver. It picks the stream of every entry
+    | recorded without an explicit one, from application context such as the
+    | current tenant. Leave it null to write to the default stream.
+    |
+    */
+    'streams' => [
+        'resolver' => null,
     ],
 
     /*
@@ -143,6 +166,7 @@ return [
         'verification_runs' => env('CHRONICLE_TABLE_VERIFICATION_RUNS', 'chronicle_verification_runs'),
         'subject_keys' => env('CHRONICLE_TABLE_SUBJECT_KEYS', 'chronicle_subject_keys'),
         'legal_holds' => env('CHRONICLE_TABLE_LEGAL_HOLDS', 'chronicle_legal_holds'),
+        'streams' => env('CHRONICLE_TABLE_STREAMS', 'chronicle_streams'),
     ],
 
     /*

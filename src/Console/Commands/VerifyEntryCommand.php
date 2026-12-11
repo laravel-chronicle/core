@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Chronicle\Console\Commands;
 
 use Chronicle\Checkpoints\Checkpoint;
+use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
+use Chronicle\Streams\StreamName;
 use Chronicle\Verification\AnchorVerifier;
 use Chronicle\Verification\CheckpointChainVerifier;
 use Chronicle\Verification\EntryVerifier;
@@ -34,6 +36,8 @@ final class VerifyEntryCommand extends Command
 
     protected $signature = 'chronicle:verify
         {--entry= : ULID of a single entry to verify (omit to verify the full ledger)}
+        {--stream= : Verify this stream instead of the default one}
+        {--all-streams : Verify every stream, each as its own chain, and report them one by one}
         {--checkpoints-only : Verify only the checkpoint chain (fast 0(checkpoints) attestation)}
         {--from-checkpoint= : Verify the segment seeded from this checkpoint}
         {--to-checkpoint= : With --from-checkpoint, the checkpoint that ends the segment (default: current head)}
@@ -44,6 +48,11 @@ final class VerifyEntryCommand extends Command
         {--resume : Continue verification from the last recorded run (full verify if none)}';
 
     protected $description = 'Verify the integrity of the Chronicle ledger (full, single-entry, or incremental modes)';
+
+    /**
+     * The stream being verified. Every incremental mode works inside one.
+     */
+    protected string $stream = StreamName::DEFAULT;
 
     /**
      * @throws JsonException
@@ -61,6 +70,113 @@ final class VerifyEntryCommand extends Command
         if ($id !== null) {
             return $this->verifySingleEntry($id, $entryVerifier);
         }
+
+        $streams = $this->streamsToVerify();
+
+        if ($streams === null) {
+            return self::FAILURE;
+        }
+
+        if (! $this->option('all-streams')) {
+            $this->stream = $streams[0];
+            $this->noteOtherStreams();
+
+            return $this->verifyStream($verifier, $chainVerifier, $keyRing, $anchorVerifier);
+        }
+
+        $failed = [];
+
+        foreach ($streams as $stream) {
+            $this->stream = $stream;
+
+            $this->newLine();
+            $this->line("<comment>Stream [$stream]</comment>");
+
+            if ($this->verifyStream($verifier, $chainVerifier, $keyRing, $anchorVerifier) !== self::SUCCESS) {
+                $failed[] = $stream;
+            }
+        }
+
+        $this->newLine();
+
+        if ($failed !== []) {
+            $this->error(sprintf('%d of %d stream(s) failed verification: %s', count($failed), count($streams), implode(', ', $failed)));
+
+            return self::FAILURE;
+        }
+
+        $this->info(sprintf('All %d stream(s) verified.', count($streams)));
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * The streams to verify: the one named, every one with --all-streams, the
+     * default one otherwise. Null (after printing why) when the options clash
+     * or the name is not valid.
+     *
+     * @return non-empty-list<string>|null
+     */
+    protected function streamsToVerify(): ?array
+    {
+        /** @var string|null $stream */
+        $stream = $this->option('stream');
+
+        if ($this->option('all-streams')) {
+            if ($stream !== null) {
+                $this->error('Pass either --stream or --all-streams, not both.');
+
+                return null;
+            }
+
+            $all = Chronicle::streams();
+
+            return $all === [] ? [StreamName::DEFAULT] : $all;
+        }
+
+        try {
+            return [StreamName::normalize($stream)];
+        } catch (InvalidStreamException $e) {
+            $this->error($e->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
+     * A plain run verifies the default stream only; say so when others exist,
+     * so an operator is not left thinking the whole ledger was checked.
+     */
+    protected function noteOtherStreams(): void
+    {
+        if ($this->option('stream') !== null) {
+            return;
+        }
+
+        $others = array_values(array_filter(
+            Chronicle::streams(),
+            fn (string $name): bool => ! StreamName::isDefault($name),
+        ));
+
+        if ($others !== []) {
+            $this->comment(sprintf(
+                'Verifying the default stream only; %d other stream(s) exist. Use --stream=<name> or --all-streams.',
+                count($others),
+            ));
+        }
+    }
+
+    /**
+     * @throws JsonException
+     */
+    protected function verifyStream(
+        IntegrityVerifier $verifier,
+        CheckpointChainVerifier $chainVerifier,
+        KeyRing $keyRing,
+        AnchorVerifier $anchorVerifier,
+    ): int {
+        $verifier = $verifier->forStream($this->stream);
+        $chainVerifier = $chainVerifier->forStream($this->stream);
 
         if ($this->option('resume')) {
             return $this->verifyResume($verifier);
@@ -103,7 +219,7 @@ final class VerifyEntryCommand extends Command
 
     protected function checkpointsNotBackfilled(): bool
     {
-        return Checkpoint::query()->whereNull('head_id')->exists();
+        return Checkpoint::query()->where('stream', $this->stream)->whereNull('head_id')->exists();
     }
 
     /**
@@ -111,9 +227,9 @@ final class VerifyEntryCommand extends Command
      */
     protected function verifySegmentRange(IntegrityVerifier $verifier, KeyRing $keyRing, string $fromId): int
     {
-        $from = Checkpoint::find($fromId);
+        $from = Checkpoint::query()->where('stream', $this->stream)->find($fromId);
         if ($from === null) {
-            $this->error("From-checkpoint [$fromId] not found.");
+            $this->error("From-checkpoint [$fromId] not found".$this->inStreamSuffix().'.');
 
             return self::FAILURE;
         }
@@ -140,9 +256,9 @@ final class VerifyEntryCommand extends Command
             return $this->reportIncremental($verifier->verifyFrom($from), 'from-checkpoint');
         }
 
-        $to = Checkpoint::find($toId);
+        $to = Checkpoint::query()->where('stream', $this->stream)->find($toId);
         if ($to === null) {
-            $this->error("To-checkpoint [$toId] not found.");
+            $this->error("To-checkpoint [$toId] not found".$this->inStreamSuffix().'.');
 
             return self::FAILURE;
         }
@@ -177,6 +293,7 @@ final class VerifyEntryCommand extends Command
     protected function verifySinceLastCheckpoint(IntegrityVerifier $verifier): int
     {
         $last = Checkpoint::query()
+            ->where('stream', $this->stream)
             ->orderByDesc('entry_count')
             ->orderByDesc('created_at')
             ->orderByDesc('id')
@@ -197,9 +314,14 @@ final class VerifyEntryCommand extends Command
             return null;
         }
 
-        $sequence = Chronicle::newEntryQuery()->whereKey($checkpoint->head_id)->value('sequence');
+        $sequence = Chronicle::newEntryQuery()->where('stream', $this->stream)->whereKey($checkpoint->head_id)->value('sequence');
 
         return is_numeric($sequence) ? (int) $sequence : null;
+    }
+
+    protected function inStreamSuffix(): string
+    {
+        return StreamName::isDefault($this->stream) ? '' : " in stream [{$this->stream}]";
     }
 
     protected function reportIncremental(VerificationResult $result, string $mode): int
@@ -231,7 +353,7 @@ final class VerifyEntryCommand extends Command
         $this->newLine();
         $this->line('Verifying entries');
 
-        $total = Chronicle::newEntryQuery()->count();
+        $total = Chronicle::newEntryQuery()->where('stream', $this->stream)->count();
         $bar = $this->output->createProgressBar($total);
         $bar->start();
 
@@ -328,11 +450,15 @@ final class VerifyEntryCommand extends Command
             return $this->verifyLedger($verifier);
         }
 
-        $lastRun = VerificationRun::query()->orderByDesc('created_at')->orderByDesc('id')->first();
+        $lastRun = VerificationRun::query()
+            ->where('stream', $this->stream)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
 
         $checkpoint = $lastRun?->last_checkpoint_id === null
             ? null
-            : Checkpoint::find($lastRun->last_checkpoint_id);
+            : Checkpoint::query()->where('stream', $this->stream)->find($lastRun->last_checkpoint_id);
 
         if ($checkpoint === null) {
             $this->warn('Resume found no previous run; running full verification.');
@@ -367,6 +493,7 @@ final class VerifyEntryCommand extends Command
 
         /** @var string|null $lastCheckpointId */
         $lastCheckpointId = Checkpoint::query()
+            ->where('stream', $this->stream)
             ->orderByDesc('entry_count')
             ->orderByDesc('created_at')
             ->orderByDesc('id')
@@ -374,6 +501,7 @@ final class VerifyEntryCommand extends Command
 
         VerificationRun::create([
             'mode' => $mode,
+            'stream' => $this->stream,
             'last_checkpoint_id' => $lastCheckpointId,
             'verified_count' => $verifiedCount,
             'status' => 'completed',
@@ -407,19 +535,19 @@ final class VerifyEntryCommand extends Command
         /** @var string|null $toId */
         $toId = $this->option('to-checkpoint');
 
-        $query = Checkpoint::query()->orderBy('entry_count');
+        $query = Checkpoint::query()->where('stream', $this->stream)->orderBy('entry_count');
 
         if ($this->option('since-last-checkpoint')) {
             return (clone $query)->reorder()->orderByDesc('entry_count')->limit(1)->get();
         }
 
         if ($fromId !== null) {
-            $from = Checkpoint::find($fromId);
+            $from = Checkpoint::query()->where('stream', $this->stream)->find($fromId);
             if ($from !== null) {
                 $query->where('entry_count', '>=', $from->entry_count);
             }
             if ($toId !== null) {
-                $to = Checkpoint::find($toId);
+                $to = Checkpoint::query()->where('stream', $this->stream)->find($toId);
                 if ($to !== null) {
                     $query->where('entry_count', '<=', $to->entry_count);
                 }
@@ -471,7 +599,7 @@ final class VerifyEntryCommand extends Command
 
     protected function sequenceForEntry(string $id): ?int
     {
-        $sequence = Chronicle::newEntryQuery()->whereKey($id)->value('sequence');
+        $sequence = Chronicle::newEntryQuery()->where('stream', $this->stream)->whereKey($id)->value('sequence');
 
         return is_numeric($sequence) ? (int) $sequence : null;
     }

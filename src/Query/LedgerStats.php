@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Query;
 
 use Carbon\CarbonInterface;
+use Chronicle\Streams\StreamName;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -70,9 +71,60 @@ readonly class LedgerStats
         return $this->totalEntries === 0;
     }
 
+    /**
+     * Entry counts per stream, largest first, then by name.
+     *
+     * @return array<string, int>
+     */
+    public static function countsByStream(
+        ?CarbonInterface $from = null,
+        ?CarbonInterface $to = null,
+    ): array {
+        /** @var string|null $configured */
+        $configured = Config::get('chronicle.connection');
+
+        $db = is_string($configured) && $configured !== ''
+            ? DB::connection($configured)
+            : DB::connection();
+
+        $query = $db->table(Config::string('chronicle.tables.entries', 'chronicle_entries'));
+
+        if ($from !== null) {
+            $query->where('created_at', '>=', $from);
+        }
+
+        if ($to !== null) {
+            $query->where('created_at', '<=', $to);
+        }
+
+        $counts = [];
+
+        $rows = $query
+            ->selectRaw('stream, COUNT(*) as count')
+            ->groupBy('stream')
+            ->orderByDesc('count')
+            ->orderBy('stream')
+            ->get();
+
+        foreach ($rows as $row) {
+            /** @var string $name */
+            $name = $row->stream;
+            /** @var int|string $count */
+            $count = $row->count;
+
+            $counts[$name] = (int) $count;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Compute the statistics, across every stream or, with $stream, for one.
+     */
     public static function compute(
         ?CarbonInterface $from = null,
         ?CarbonInterface $to = null,
+        ?string $stream = null,
     ): self {
         /** @var string|null $configured */
         $configured = Config::get('chronicle.connection');
@@ -86,6 +138,10 @@ readonly class LedgerStats
         $checkpointsTable = Config::string('chronicle.tables.checkpoints', 'chronicle_checkpoints');
 
         $baseQuery = $db->table($entriesTable);
+
+        if ($stream !== null) {
+            $baseQuery->where('stream', StreamName::validate($stream));
+        }
 
         if ($from !== null) {
             $baseQuery->where('created_at', '>=', $from);
@@ -161,6 +217,10 @@ readonly class LedgerStats
             ->all();
 
         $cpQuery = $db->table($checkpointsTable);
+
+        if ($stream !== null) {
+            $cpQuery->where('stream', $stream);
+        }
 
         if ($from !== null) {
             $cpQuery->where('created_at', '>=', $from);

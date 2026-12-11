@@ -6,8 +6,10 @@ namespace Chronicle\Console\Commands;
 
 use Carbon\Carbon;
 use Chronicle\Entry\Entry;
+use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Lifecycle\LegalHold;
+use Chronicle\Streams\StreamName;
 use Chronicle\Support\MorphTypes;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
@@ -24,6 +26,7 @@ final class PruneCommand extends Command
     protected $signature = 'chronicle:prune
         {--older-than= : Delete entries older than N days}
         {--before= : Delete entries created before this date (Y-m-d)}
+        {--stream= : Prune only this stream (default: every stream)}
         {--dry-run : Preview what would be deleted without deleting}
         {--force : Delete entries even if they are anchored by a checkpoint}';
 
@@ -42,10 +45,24 @@ final class PruneCommand extends Command
         $force = (bool) $this->option('force');
         $dryRun = (bool) $this->option('dry-run');
 
+        /** @var string|null $stream */
+        $stream = $this->option('stream');
+
+        if ($stream !== null) {
+            try {
+                StreamName::validate($stream);
+            } catch (InvalidStreamException $e) {
+                $this->error($e->getMessage());
+
+                return self::FAILURE;
+            }
+        }
+
         $respectCheckpoints = Config::boolean('chronicle.prune.respect_checkpoints', true);
 
         if (! $force && $respectCheckpoints) {
             $anchored = Chronicle::newEntryQuery()
+                ->when($stream !== null, fn (Builder $q) => $q->where('stream', $stream))
                 ->where('created_at', '<', $cutoff)
                 ->whereNotNull('checkpoint_id')
                 ->count();
@@ -62,7 +79,7 @@ final class PruneCommand extends Command
             }
         }
 
-        $query = $this->buildPruneQuery($cutoff, $force, $respectCheckpoints);
+        $query = $this->buildPruneQuery($cutoff, $force, $respectCheckpoints, $stream);
 
         if (! $force && $respectCheckpoints) {
             $query->whereNull('checkpoint_id');
@@ -70,7 +87,7 @@ final class PruneCommand extends Command
 
         if ($dryRun) {
             /** @var object{count: int, oldest: string|null, newest: string|null}|null $preview */
-            $preview = $this->buildPruneQuery($cutoff, $force, $respectCheckpoints)
+            $preview = $this->buildPruneQuery($cutoff, $force, $respectCheckpoints, $stream)
                 ->selectRaw('COUNT(*) as count, MIN(created_at) as oldest, MAX(created_at) as newest')
                 ->first();
 
@@ -100,7 +117,7 @@ final class PruneCommand extends Command
         $deleted = 0;
 
         do {
-            $ids = $this->buildPruneQuery($cutoff, $force, $respectCheckpoints)
+            $ids = $this->buildPruneQuery($cutoff, $force, $respectCheckpoints, $stream)
                 ->orderBy('id')
                 ->limit(1000)
                 ->pluck('id');
@@ -153,9 +170,11 @@ final class PruneCommand extends Command
     /**
      * @return Builder<Entry>
      */
-    protected function buildPruneQuery(Carbon $cutoff, bool $force, bool $respectCheckpoints): Builder
+    protected function buildPruneQuery(Carbon $cutoff, bool $force, bool $respectCheckpoints, ?string $stream = null): Builder
     {
-        $query = Chronicle::newEntryQuery()->where('created_at', '<', $cutoff);
+        $query = Chronicle::newEntryQuery()
+            ->when($stream !== null, fn (Builder $q) => $q->where('stream', $stream))
+            ->where('created_at', '<', $cutoff);
 
         if (! $force && $respectCheckpoints) {
             $query->whereNull('checkpoint_id');
@@ -170,7 +189,12 @@ final class PruneCommand extends Command
                 ->from($holdsTable)
                 ->whereColumn($holdsTable.'.subject_type', $entriesTable.'.subject_type')
                 ->whereColumn($holdsTable.'.subject_id', $entriesTable.'.subject_id')
-                ->whereNull($holdsTable.'.released_at');
+                ->whereNull($holdsTable.'.released_at')
+                // A hold on one stream protects that stream's entries only.
+                ->where(function (QueryBuilder $scope) use ($holdsTable, $entriesTable) {
+                    $scope->whereNull($holdsTable.'.stream')
+                        ->orWhereColumn($holdsTable.'.stream', $entriesTable.'.stream');
+                });
         });
 
         // The join above matches a hold on the exact stored type. A hold placed
@@ -179,18 +203,21 @@ final class PruneCommand extends Command
         // other, so those pairs are excluded here.
         $otherNames = [];
 
-        foreach (LegalHold::query()->whereNull('released_at')->get(['subject_type', 'subject_id']) as $hold) {
+        foreach (LegalHold::query()->whereNull('released_at')->get(['subject_type', 'subject_id', 'stream']) as $hold) {
             foreach (MorphTypes::variants($hold->subject_type) as $type) {
                 if ($type !== $hold->subject_type) {
-                    $otherNames[] = [$type, $hold->subject_id];
+                    $otherNames[] = [$type, $hold->subject_id, $hold->stream];
                 }
             }
         }
 
         if ($otherNames !== []) {
             $query->whereNot(function (Builder $held) use ($otherNames) {
-                foreach ($otherNames as [$type, $id]) {
-                    $held->orWhere(fn (Builder $pair) => $pair->where('subject_type', $type)->where('subject_id', $id));
+                foreach ($otherNames as [$type, $id, $holdStream]) {
+                    $held->orWhere(fn (Builder $pair) => $pair
+                        ->where('subject_type', $type)
+                        ->where('subject_id', $id)
+                        ->when($holdStream !== null, fn (Builder $scoped) => $scoped->where('stream', $holdStream)));
                 }
             });
         }

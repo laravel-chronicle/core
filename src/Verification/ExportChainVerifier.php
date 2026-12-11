@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Verification;
 
 use Chronicle\Hashing\ChainHasher;
+use Chronicle\Streams\StreamName;
 use JsonException;
 
 /**
@@ -13,9 +14,10 @@ use JsonException;
 final class ExportChainVerifier
 {
     /**
-     * Verify the chain integrity of the exported dataset.
+     * Verify the chain integrity of the exported dataset, seeded from the
+     * genesis of the stream it holds (the default stream when none is given).
      */
-    public function verify(string $entriesPath): bool
+    public function verify(string $entriesPath, string $stream = StreamName::DEFAULT): bool
     {
         if (! is_file($entriesPath) || ! is_readable($entriesPath)) {
             return false;
@@ -28,7 +30,7 @@ final class ExportChainVerifier
         }
 
         // Keep the same genesis seed used when chain hashes are created.
-        $previousHash = ChainHasher::GENESIS;
+        $previousHash = ChainHasher::genesis($stream);
 
         while (($line = fgets($handle)) !== false) {
             if (trim($line) === '') {

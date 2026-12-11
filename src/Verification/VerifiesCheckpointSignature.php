@@ -8,6 +8,7 @@ use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Exceptions\UnknownSigningKeyException;
 use Chronicle\Signing\KeyRing;
+use Chronicle\Streams\StreamName;
 use JsonException;
 
 /**
@@ -38,11 +39,14 @@ trait VerifiesCheckpointSignature
             algorithm: $checkpoint->algorithm,
             keyId: $checkpoint->key_id,
             createdAt: $checkpoint->created_at->getTimestamp(),
+            stream: $checkpoint->stream ?? StreamName::DEFAULT,
         );
 
+        // Legacy checkpoints (pre-metadata-signing) signed only the bare chain
+        // hash. Streams came later, so only the default stream can have one.
         $valid = $provider->verify($signaturePayload, $checkpoint->signature)
-            // Legacy checkpoints (pre-metadata-signing) signed only the bare chain hash.
-            || $provider->verify($checkpoint->chain_hash, $checkpoint->signature);
+            || (StreamName::isDefault($checkpoint->stream ?? StreamName::DEFAULT)
+                && $provider->verify($checkpoint->chain_hash, $checkpoint->signature));
 
         return $valid ? null : VerificationFailure::CheckpointSignatureInvalid->value;
     }

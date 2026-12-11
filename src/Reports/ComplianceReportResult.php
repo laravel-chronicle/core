@@ -22,6 +22,7 @@ readonly class ComplianceReportResult
         public ?Carbon $from,
         public ?Carbon $to,
         public string $html,
+        public string $stream = 'default',
     ) {
         //
     }

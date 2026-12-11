@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Chronicle\Console\Commands;
 
+use Chronicle\Streams\StreamName;
 use Chronicle\Verification\ExportVerifier;
 use Illuminate\Console\Command;
 use JsonException;
@@ -49,6 +50,10 @@ final class VerifyExportCommand extends Command
 
         $this->info('Export verified successfully.');
         $this->newLine();
+
+        if ($result->stream() !== null && $result->stream() !== StreamName::DEFAULT) {
+            $this->line('Stream: <info>'.$result->stream().'</info>');
+        }
 
         $this->line('Entries: <info>'.$result->entryCount().'</info>');
         $this->line('Dataset hash: <comment>'.$result->datasetHash().'</comment>');

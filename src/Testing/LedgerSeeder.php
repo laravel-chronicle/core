@@ -6,6 +6,7 @@ namespace Chronicle\Testing;
 
 use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Facades\Chronicle;
+use Chronicle\Streams\StreamName;
 use Closure;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -36,6 +37,8 @@ final class LedgerSeeder
 
     protected int $checkpointEvery = 0;
 
+    protected string $stream = StreamName::DEFAULT;
+
     public static function make(): self
     {
         return new self;
@@ -51,6 +54,17 @@ final class LedgerSeeder
     public function checkpointEvery(int $every): self
     {
         $this->checkpointEvery = $every;
+
+        return $this;
+    }
+
+    /**
+     * Seed a named stream instead of the default one. Checkpoints are created
+     * for that stream.
+     */
+    public function stream(string $stream): self
+    {
+        $this->stream = StreamName::validate($stream);
 
         return $this;
     }
@@ -97,14 +111,14 @@ final class LedgerSeeder
 
         DB::connection($connection)->transaction(function () use ($creator, &$checkpoints, &$lastCheckpointId): void {
             for ($i = 1; $i <= $this->count; $i++) {
-                Chronicle::record()
+                Chronicle::stream($this->stream)->record()
                     ->actor($this->actorFor($i))
                     ->action($this->actionFor($i))
                     ->subject($this->subjectFor($i))
                     ->commit();
 
                 if ($this->checkpointEvery > 0 && $i % $this->checkpointEvery === 0) {
-                    $lastCheckpointId = $creator->create()->id;
+                    $lastCheckpointId = $creator->create($this->stream)->id;
                     $checkpoints++;
                 }
             }
@@ -112,7 +126,7 @@ final class LedgerSeeder
             // Cap any unanchored tail with a final checkpoint so every entry is
             // covered (skipped when the last entry was already a boundary).
             if ($this->checkpointEvery > 0 && $this->count > 0 && $this->count % $this->checkpointEvery !== 0) {
-                $lastCheckpointId = $creator->create()->id;
+                $lastCheckpointId = $creator->create($this->stream)->id;
                 $checkpoints++;
             }
         });

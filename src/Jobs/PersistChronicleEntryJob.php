@@ -9,6 +9,8 @@ use Chronicle\Entry\PendingEntry;
 use Chronicle\Events\EntryRecorded;
 use Chronicle\Pipeline\ChainHashEntry;
 use Chronicle\Storage\DatabaseDriver;
+use Chronicle\Streams\StreamName;
+use Chronicle\Streams\StreamSchema;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Config;
@@ -30,6 +32,11 @@ final class PersistChronicleEntryJob implements ShouldQueue
     public int $tries = 1;
 
     /**
+     * The longest message group id SQS accepts.
+     */
+    private const MAX_GROUP_LENGTH = 128;
+
+    /**
      * @param  array<string, mixed>  $attributes
      */
     public function __construct(
@@ -42,9 +49,12 @@ final class PersistChronicleEntryJob implements ShouldQueue
      * The SQS message group every Chronicle entry is dispatched under.
      *
      * FIFO queues (such as a Laravel Cloud managed FIFO queue) reject any message
-     * without a group, and order messages only within a group. The hash chain is
-     * a single global sequence, so every entry MUST share one group - splitting
-     * them would let entries be persisted out of order.
+     * without a group, and order messages only within a group. A hash chain is
+     * one sequence, so every entry of a stream MUST share one group - splitting
+     * them would let entries be persisted out of order. Entries of different
+     * streams are independent chains and get a group each: the configured group,
+     * then ":" and the stream name. The default stream keeps the configured
+     * group as it is.
      *
      * Attached whatever the queue type. The job cannot tell whether its target
      * is FIFO: the framework resolves the real queue after this runs (queue
@@ -69,9 +79,24 @@ final class PersistChronicleEntryJob implements ShouldQueue
         // trim(), and array_filter() drops a falsy one such as '0'. Either would
         // leave a FIFO send with no group at all, which SQS rejects, so anything
         // that would not survive falls back to the documented name.
-        return is_string($group) && trim($group) !== '' && $group !== '0'
+        $group = is_string($group) && trim($group) !== '' && $group !== '0'
             ? $group
             : 'chronicle';
+
+        $stream = $this->attributes['stream'] ?? StreamName::DEFAULT;
+
+        if (! is_string($stream) || StreamName::isDefault($stream) || $stream === '') {
+            return $group;
+        }
+
+        $perStream = $group.':'.$stream;
+
+        // SQS allows at most 128 characters in a group id. A stream name is up
+        // to 100, so a long configured group can overflow: fall back to a digest
+        // of the stream, which is stable and keeps the streams apart.
+        return strlen($perStream) <= self::MAX_GROUP_LENGTH
+            ? $perStream
+            : substr($group, 0, self::MAX_GROUP_LENGTH - 33).':'.md5($stream);
     }
 
     /**
@@ -82,22 +107,24 @@ final class PersistChronicleEntryJob implements ShouldQueue
         /** @var string|null $connection */
         $connection = Config::get('chronicle.connection');
 
-        $stored = DB::connection($connection)->transaction(function () use ($chainHasher, $dbDriver): Entry {
-            $entry = new PendingEntry($this->attributes);
+        $db = DB::connection($connection);
 
-            /** @var array<string, mixed> $payload */
-            $payload = $this->attributes['payload'];
+        $entry = new PendingEntry($this->attributes);
 
-            /** @var string $payloadHash */
-            $payloadHash = $this->attributes['payload_hash'];
+        /** @var array<string, mixed> $payload */
+        $payload = $this->attributes['payload'];
 
-            $entry->setPayload($payload);
-            $entry->setPayloadHash($payloadHash);
+        /** @var string $payloadHash */
+        $payloadHash = $this->attributes['payload_hash'];
 
-            $entry = $chainHasher->process($entry);
+        $entry->setPayload($payload);
+        $entry->setPayloadHash($payloadHash);
 
-            return $dbDriver->store($entry->toDatabasePayload());
-        });
+        // Written again the way the schema expects when the streams migrations
+        // are still to run, see StreamSchema::writing().
+        $stored = StreamSchema::writing($db, $entry, fn (): Entry => $db->transaction(
+            fn (): Entry => $dbDriver->store($chainHasher->process($entry)->toDatabasePayload())
+        ));
 
         // Dispatched after the transaction so a throwing listener fails the job
         // without rolling back the entry. With tries = 1 nothing would retry it.

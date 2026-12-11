@@ -6,6 +6,7 @@ namespace Chronicle\Exports;
 
 use Chronicle\Contracts\SigningProvider;
 use Chronicle\Exceptions\ExportWriteException;
+use Chronicle\Streams\StreamName;
 use JsonException;
 
 /**
@@ -23,6 +24,10 @@ final class ExportSigner
     /**
      * Sign a canonical payload containing all manifest fields.
      *
+     * The export of a non-default stream also signs its stream name, so it
+     * cannot be passed off as another stream's. The default stream's payload is
+     * the one exports always signed, which keeps every existing export valid.
+     *
      * @return array<string, mixed>
      *
      * @throws JsonException
@@ -33,14 +38,9 @@ final class ExportSigner
         ?string $firstEntryId,
         ?string $lastEntryId,
         ?string $chainHead,
+        string $stream = StreamName::DEFAULT,
     ): array {
-        $canonical = json_encode([
-            'dataset_hash' => $datasetHash,
-            'entry_count' => $entryCount,
-            'first_entry_id' => $firstEntryId,
-            'last_entry_id' => $lastEntryId,
-            'chain_head' => $chainHead,
-        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        $canonical = self::canonicalPayload($datasetHash, $entryCount, $firstEntryId, $lastEntryId, $chainHead, $stream);
 
         $signature = $this->signer->sign($canonical);
 
@@ -49,6 +49,30 @@ final class ExportSigner
             'algorithm' => $this->signer->algorithm(),
             'key_id' => $this->signer->keyId(),
         ];
+    }
+
+    /**
+     * The exact bytes an export signature covers. Shared with ExportVerifier so
+     * signing and verification never drift.
+     *
+     * @throws JsonException
+     */
+    public static function canonicalPayload(
+        string $datasetHash,
+        int $entryCount,
+        ?string $firstEntryId,
+        ?string $lastEntryId,
+        ?string $chainHead,
+        string $stream = StreamName::DEFAULT,
+    ): string {
+        return json_encode([
+            'dataset_hash' => $datasetHash,
+            'entry_count' => $entryCount,
+            'first_entry_id' => $firstEntryId,
+            'last_entry_id' => $lastEntryId,
+            'chain_head' => $chainHead,
+            ...(StreamName::isDefault($stream) ? [] : ['stream' => $stream]),
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     }
 
     /**

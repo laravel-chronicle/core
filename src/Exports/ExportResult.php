@@ -27,13 +27,20 @@ final class ExportResult
     public ?string $chainHead;
 
     /**
+     * The stream the export holds.
+     */
+    public string $stream;
+
+    /**
      * Create a new export result instance.
      */
     public function __construct(
         int $entryCount,
         string $datasetHash,
         ?string $chainHead,
+        string $stream = 'default',
     ) {
+        $this->stream = $stream;
         $this->entryCount = $entryCount;
         $this->datasetHash = $datasetHash;
         $this->chainHead = $chainHead;

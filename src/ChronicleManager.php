@@ -9,6 +9,7 @@ use Chronicle\Contracts\LedgerReader as LedgerReaderContract;
 use Chronicle\Contracts\ReferenceLookup;
 use Chronicle\Contracts\ReferenceResolver;
 use Chronicle\Contracts\StorageDriver;
+use Chronicle\Contracts\StreamResolver;
 use Chronicle\Eloquent\ChronicleModelObserver;
 use Chronicle\Encryption\SubjectKeyManager;
 use Chronicle\Entry\Entry;
@@ -17,6 +18,7 @@ use Chronicle\Entry\PendingEntry;
 use Chronicle\Events\EntryRejected;
 use Chronicle\Exceptions\ChronicleException;
 use Chronicle\Exceptions\InvalidEntryModelException;
+use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Jobs\PersistChronicleEntryJob;
 use Chronicle\Pipeline\ChainHashEntry;
 use Chronicle\Pipeline\ChainPlaceTaken;
@@ -27,6 +29,9 @@ use Chronicle\Storage\ArrayDriver;
 use Chronicle\Storage\DriverResolver;
 use Chronicle\Storage\NullDriver;
 use Chronicle\Storage\QueuedDriver;
+use Chronicle\Streams\LedgerStream;
+use Chronicle\Streams\StreamName;
+use Chronicle\Streams\StreamSchema;
 use Chronicle\Support\ResolvedReference;
 use Chronicle\Testing\ChronicleAssertions;
 use Chronicle\Transaction\ChronicleTransaction;
@@ -134,6 +139,92 @@ class ChronicleManager
             resolver: $this->resolver,
             manager: $this,
         );
+    }
+
+    /**
+     * Address one named stream, an independent hash chain of the ledger.
+     *
+     * Example:
+     *
+     * Chronicle::stream('tenant:12')->record()
+     *      ->actor($user)
+     *      ->action('invoice.sent')
+     *      ->subject($invoice)
+     *      ->commit();
+     *
+     * @throws InvalidStreamException
+     */
+    public function stream(string $name): LedgerStream
+    {
+        return new LedgerStream($this, StreamName::validate($name));
+    }
+
+    /**
+     * The names of every stream that has been written to, the default stream
+     * included once it has been, in alphabetical order.
+     *
+     * Read from the stream registry, not from the entries, so it costs the same
+     * on a ledger of a billion entries. A stream stays listed after pruning
+     * removed all its entries: it still has its checkpoints and its history.
+     *
+     * @return list<string>
+     */
+    public function streams(): array
+    {
+        /** @var string|null $connection */
+        $connection = Config::get('chronicle.connection');
+
+        $names = [];
+
+        foreach (DB::connection($connection)->table(Config::string('chronicle.tables.streams', 'chronicle_streams'))->orderBy('stream')->pluck('stream') as $name) {
+            if (is_string($name)) {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * Resolve the stream an entry payload is appended to: the stream named
+     * in the payload, otherwise the one the configured resolver picks,
+     * otherwise the default stream.
+     *
+     * @param  array<string, mixed>  $payload
+     *
+     * @throws InvalidStreamException
+     */
+    public function resolveStream(array $payload): string
+    {
+        if (array_key_exists('stream', $payload) && $payload['stream'] !== null) {
+            return StreamName::validate($payload['stream']);
+        }
+
+        $resolver = $this->streamResolver();
+
+        return $resolver === null
+            ? StreamName::DEFAULT
+            : StreamName::normalize($resolver->resolve($payload));
+    }
+
+    /**
+     * @throws InvalidStreamException
+     */
+    protected function streamResolver(): ?StreamResolver
+    {
+        $configured = Config::get('chronicle.streams.resolver');
+
+        if ($configured === null || $configured === '') {
+            return null;
+        }
+
+        $resolver = is_string($configured) && class_exists($configured) ? app($configured) : $configured;
+
+        if (! $resolver instanceof StreamResolver) {
+            throw InvalidStreamException::invalidResolver($configured);
+        }
+
+        return $resolver;
     }
 
     public function transaction(?callable $callback = null): mixed
@@ -287,6 +378,9 @@ class ChronicleManager
      * The proof is recorded AFTER the DEK is destroyed, so EncryptPayload
      * leaves it cleartext (see the erased-subject skip) and it stays readable.
      *
+     * Erasure is global: the subject's key is destroyed for every stream. The
+     * proof is appended to $stream, or to the stream the resolver picks.
+     *
      * @throws Throwable
      */
     public function eraseSubject(
@@ -295,6 +389,7 @@ class ChronicleManager
         ?string $requester = null,
         ?string $reason = null,
         bool $legalHoldOverride = false,
+        ?string $stream = null,
     ): bool {
         $keys = app(SubjectKeyManager::class);
 
@@ -324,6 +419,7 @@ class ChronicleManager
             'tags' => [],
             'correlation_id' => $this->currentCorrelation(),
             'created_at' => Carbon::now('UTC'),
+            ...($stream !== null ? ['stream' => $stream] : []),
         ]);
 
         return true;
@@ -340,6 +436,16 @@ class ChronicleManager
 
         if ($driver instanceof NullDriver) {
             return;
+        }
+
+        // Entries of the default stream carry no `stream` key, so the payload
+        // that is hashed is the one a ledger without streams always hashed.
+        $stream = $this->resolveStream($payload);
+
+        unset($payload['stream']);
+
+        if (! StreamName::isDefault($stream)) {
+            $payload['stream'] = $stream;
         }
 
         if ($driver instanceof QueuedDriver) {
@@ -380,13 +486,16 @@ class ChronicleManager
         // the queued job splits them too.
         [$prepare, $append] = $this->pipeline->splitBefore(ChainHashEntry::class);
 
+        // A deadlock rolls the whole transaction back, so only a transaction this
+        // call opened itself can run again: InnoDB can deadlock two writers that
+        // append the first entries of streams sharing an index gap, see the README.
         $db->transaction(function () use ($db, $payload, $prepare, $append) {
             $entry = $prepare->process(new PendingEntry($payload));
 
             if ($append !== null) {
                 $this->appendToChain($db, $append, $entry);
             }
-        });
+        }, self::CHAIN_WRITE_ATTEMPTS);
     }
 
     /**
@@ -402,13 +511,16 @@ class ChronicleManager
      * SERIALIZABLE transaction: the snapshot was taken at that transaction's
      * first statement, so every attempt reads the same stale head and loses.
      *
+     * A ledger whose streams migrations are still to run is written the way
+     * its schema expects, see StreamSchema::writing().
+     *
      * @throws Throwable
      */
     protected function appendToChain(ConnectionInterface $db, EntryPipeline $append, PendingEntry $entry): void
     {
         for ($attempt = 1; ; $attempt++) {
             try {
-                $db->transaction(fn () => $append->process($entry));
+                StreamSchema::writing($db, $entry, fn () => $db->transaction(fn () => $append->process($entry)));
 
                 return;
             } catch (UniqueConstraintViolationException $e) {

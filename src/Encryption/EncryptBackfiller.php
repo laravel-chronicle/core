@@ -10,6 +10,7 @@ use Chronicle\Facades\Chronicle;
 use Chronicle\Hashing\ChainHasher;
 use Chronicle\Hashing\EntryHasher;
 use Chronicle\Lifecycle\LegalHold;
+use Chronicle\Streams\StreamName;
 use Exception;
 use Illuminate\Support\Facades\Config;
 use InvalidArgumentException;
@@ -38,11 +39,13 @@ final readonly class EncryptBackfiller
     /**
      * @throws JsonException
      */
-    public function run(?string $fromId, int $chunk, bool $dryRun): BackfillReport
+    public function run(?string $fromId, int $chunk, bool $dryRun, string $stream = StreamName::DEFAULT): BackfillReport
     {
         $chunk = max(1, $chunk);
 
-        [$startSequence, $previousChain] = $this->resolveStart($fromId);
+        StreamName::validate($stream);
+
+        [$startSequence, $previousChain] = $this->resolveStart($fromId, $stream);
 
         $scanned = 0;
         $encrypted = 0;
@@ -51,6 +54,7 @@ final readonly class EncryptBackfiller
 
         do {
             $batch = Chronicle::newEntryQuery()
+                ->where('stream', $stream)
                 ->where('sequence', '>', $lastSequence)
                 ->orderBy('sequence')
                 ->limit($chunk)
@@ -127,7 +131,7 @@ final readonly class EncryptBackfiller
             return false;
         }
 
-        if (LegalHold::isHeld($subjectType, $subjectId)) {
+        if (LegalHold::isHeld($subjectType, $subjectId, $entry->stream)) {
             return false;
         }
 
@@ -164,33 +168,34 @@ final readonly class EncryptBackfiller
 
     /**
      * Resolve the start sequence and the chain hash seeding the walk. From genesis
-     * the seed is GENESIS; from a specific entry the seed is the chain hash of the
+     * the seed is the stream's genesis; from a specific entry the seed is the chain hash of the
      * entry immediately before it.
      *
      * @return array{0: int, 1: string}
      */
-    protected function resolveStart(?string $fromId): array
+    protected function resolveStart(?string $fromId, string $stream): array
     {
         if ($fromId === null || $fromId === '') {
-            return [1, ChainHasher::GENESIS];
+            return [1, ChainHasher::genesis($stream)];
         }
 
         /** @var Entry|null $from */
-        $from = Chronicle::newEntryQuery()->whereKey($fromId)->first(['sequence']);
+        $from = Chronicle::newEntryQuery()->where('stream', $stream)->whereKey($fromId)->first(['sequence']);
 
         if ($from === null) {
-            throw new InvalidArgumentException("No entry found with id [$fromId].");
+            throw new InvalidArgumentException("No entry found with id [$fromId] in stream [$stream].");
         }
 
         $startSequence = $from->sequence;
 
         /** @var Entry|null $before */
         $before = Chronicle::newEntryQuery()
+            ->where('stream', $stream)
             ->where('sequence', '<', $startSequence)
             ->orderByDesc('sequence')
             ->first(['chain_hash']);
 
-        return [$startSequence, $before->chain_hash ?? ChainHasher::GENESIS];
+        return [$startSequence, $before->chain_hash ?? ChainHasher::genesis($stream)];
     }
 
     /**

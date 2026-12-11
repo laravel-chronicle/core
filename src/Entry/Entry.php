@@ -44,6 +44,7 @@ use SodiumException;
  * @property array<string, mixed> $payload
  * @property string $payload_hash
  * @property string $chain_hash
+ * @property string $stream
  * @property int $sequence
  * @property string|null $checkpoint_id
  * @property array<int, string> $tags
@@ -107,6 +108,7 @@ class Entry extends Model
         'payload_hash',
         'diff',
         'chain_hash',
+        'stream',
         'sequence',
         'checkpoint_id',
         'metadata',
@@ -256,6 +258,17 @@ class Entry extends Model
         return $query
             ->whereIn('subject_type', MorphTypes::forModel($subject))
             ->where('subject_id', $subject->getKey());
+    }
+
+    /**
+     * Scope entries to one stream (hash chain).
+     *
+     * @param  Builder<$this>  $query
+     * @return Builder<$this>
+     */
+    final public function scopeInStream(Builder $query, string $stream): Builder
+    {
+        return $query->where('stream', $stream);
     }
 
     /**

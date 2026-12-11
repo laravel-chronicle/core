@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Chronicle\Console\Commands;
 
+use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Query\LedgerStats;
+use Chronicle\Streams\StreamName;
 use Illuminate\Console\Command;
 use JsonException;
 
@@ -14,7 +16,9 @@ use JsonException;
 final class StatsCommand extends Command
 {
     protected $signature = 'chronicle:stats
-        {--json : Output stats as JSON instead of formatted text}';
+        {--json : Output stats as JSON instead of formatted text}
+        {--stream= : Show the stats of this stream only (default: every stream together)}
+        {--by-stream : Add the entry count of each stream}';
 
     protected $description = 'Display Chronicle ledger statistics';
 
@@ -23,16 +27,33 @@ final class StatsCommand extends Command
      */
     public function handle(): int
     {
-        $stats = LedgerStats::compute();
+        /** @var string|null $stream */
+        $stream = $this->option('stream');
 
-        if ($this->option('json')) {
-            return $this->outputJson($stats);
+        if ($stream !== null) {
+            try {
+                StreamName::validate($stream);
+            } catch (InvalidStreamException $e) {
+                $this->error($e->getMessage());
+
+                return self::FAILURE;
+            }
         }
 
-        return $this->outputFormatted($stats);
+        $stats = LedgerStats::compute(stream: $stream);
+        $byStream = $this->option('by-stream') ? LedgerStats::countsByStream() : null;
+
+        if ($this->option('json')) {
+            return $this->outputJson($stats, $byStream);
+        }
+
+        return $this->outputFormatted($stats, $byStream);
     }
 
-    protected function outputFormatted(LedgerStats $stats): int
+    /**
+     * @param  array<string, int>|null  $byStream
+     */
+    protected function outputFormatted(LedgerStats $stats, ?array $byStream = null): int
     {
         if ($stats->isEmpty()) {
             $this->line('Chronicle ledger is empty. No entries have been recorded yet.');
@@ -61,6 +82,20 @@ final class StatsCommand extends Command
         );
         $this->newLine();
 
+        if ($byStream !== null) {
+            $this->line('  Streams');
+            $this->line('  -------');
+            $this->table(
+                ['Stream', 'Entries'],
+                array_map(
+                    fn (string $name, int $count): array => [$name, number_format($count)],
+                    array_keys($byStream),
+                    array_values($byStream),
+                ),
+            );
+            $this->newLine();
+        }
+
         $this->line('  Activity (last 30 days)');
         $this->line('  -----------------------');
         foreach ($stats->dailyActivity() as $day) {
@@ -70,8 +105,12 @@ final class StatsCommand extends Command
         return self::SUCCESS;
     }
 
-    /** @throws JsonException */
-    protected function outputJson(LedgerStats $stats): int
+    /**
+     * @param  array<string, int>|null  $byStream
+     *
+     * @throws JsonException
+     */
+    protected function outputJson(LedgerStats $stats, ?array $byStream = null): int
     {
         $data = [
             'total_entries' => $stats->totalEntries(),
@@ -81,6 +120,10 @@ final class StatsCommand extends Command
             'top_actions' => $stats->topActions(),
             'daily_activity' => $stats->dailyActivity(),
         ];
+
+        if ($byStream !== null) {
+            $data['streams'] = (object) $byStream;
+        }
 
         $this->line(json_encode($data, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT));
 

@@ -9,6 +9,7 @@ use Chronicle\Facades\Chronicle;
 use Chronicle\Tests\Fakes\FakeSqsQueue;
 use Chronicle\Tests\Feature\UI\UiTestCase;
 use Chronicle\Tests\TestCase;
+use Illuminate\Database\Migrations\Migration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -69,6 +70,27 @@ function makeAnchorCheckpoint(): Checkpoint
     Chronicle::record()->actor(ref('a'))->action('anchor.one')->subject(ref('s'))->commit();
 
     return app(CheckpointCreator::class)->create();
+}
+
+/**
+ * Record one entry in a named stream. The caller must enable the eloquent
+ * driver first (e.g. $this->useEloquentDriver()).
+ */
+/**
+ * Drop the (stream, created_at) index of the entries, which the streams migration
+ * cannot roll back its column from while it exists: rollbacks run newest first.
+ */
+function dropEntryDateIndex(): void
+{
+    /** @var Migration $migration */
+    $migration = require __DIR__.'/../database/migrations/2026_06_06_000010_add_stream_created_at_index_to_chronicle_entries.php';
+
+    $migration->down();
+}
+
+function recordInStream(string $stream, string $action = 'stream.event', string $subject = 'ledger'): void
+{
+    Chronicle::stream($stream)->record()->actor('system')->action($action)->subject(ref($subject))->commit();
 }
 
 function makePolicyPending(): PendingEntry

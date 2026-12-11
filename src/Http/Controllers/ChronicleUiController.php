@@ -27,6 +27,10 @@ final class ChronicleUiController
             $query->where('action', $request->string('action')->toString());
         }
 
+        if ($request->filled('stream')) {
+            $query->where('stream', $request->string('stream')->toString());
+        }
+
         if ($request->filled('actor_id')) {
             $query->where('actor_id', $request->string('actor_id')->toString());
         }
@@ -74,7 +78,7 @@ final class ChronicleUiController
 
         return view('chronicle::entries.index', [
             'entries' => $entries,
-            'filters' => $request->only(['action', 'actor_id', 'subject_type', 'subject_id', 'tag', 'from', 'to', 'sort']),
+            'filters' => $request->only(['action', 'stream', 'actor_id', 'subject_type', 'subject_id', 'tag', 'from', 'to', 'sort']),
         ]);
     }
 
