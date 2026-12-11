@@ -71,7 +71,13 @@ return new class extends Migration
             $table->dropColumn(['head_id', 'entry_count', 'previous_checkpoint_id']);
         });
 
-        if ($this->hasIndex($entries, "{$entries}_checkpoint_id_index")) {
+        // On MySQL and MariaDB the index stays. InnoDB backs the checkpoint_id
+        // foreign key with an index of its own and drops that one once up()
+        // adds this index, which then is the only one the foreign key has:
+        // dropping it fails with 1553. up() skips the index when it exists,
+        // and the create migration's down() drops the table with it.
+        if (! in_array($schema->getConnection()->getDriverName(), ['mysql', 'mariadb'], true)
+            && $this->hasIndex($entries, "{$entries}_checkpoint_id_index")) {
             $schema->table($entries, function (Blueprint $table) use ($entries) {
                 $table->dropIndex("{$entries}_checkpoint_id_index");
             });
