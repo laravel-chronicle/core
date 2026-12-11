@@ -121,15 +121,14 @@ jobs:
           composer require "laravel/framework:13.*" "orchestra/testbench:11.*" --no-interaction --no-update
           composer update --prefer-stable --prefer-dist --no-interaction
 
-      # The chain-write tests, among them the ones that race a second
-      # connection on the chain head. The rest of the suite targets SQLite.
+      # The full suite. Not --parallel: the processes would share one database.
       - name: Execute tests
-        run: vendor/bin/pest --ci tests/Feature/Transactions
+        run: vendor/bin/pest --ci
 
   test-mysql:
     name: MySQL - P8.4 - L13.*
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     services:
       mysql:
         image: mysql:8.4
@@ -169,11 +168,11 @@ jobs:
           composer require "laravel/framework:13.*" "orchestra/testbench:11.*" --no-interaction --no-update
           composer update --prefer-stable --prefer-dist --no-interaction
 
-      # The chain-write tests, and a migrate/rollback round trip: InnoDB backs
-      # foreign keys with indexes, which the other drivers do not (#294). The
-      # rest of the suite targets SQLite.
+      # The full suite. Not --parallel: the processes would share one database.
+      # Slow (~12 min locally): every test migrates and rolls back, and DDL is
+      # slow on MySQL.
       - name: Execute tests
-        run: vendor/bin/pest --ci tests/Feature/Transactions tests/Feature/Infrastructure/MigrationRollbackSemanticsTest.php
+        run: vendor/bin/pest --ci
 
   ci-passed:
     name: CI passed
