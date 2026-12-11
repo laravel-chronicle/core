@@ -39,10 +39,6 @@ it('installs chronicle and allows skipping optional follow-up actions', function
 });
 
 it('can run migrations during install when confirmed', function () {
-    // Drop Chronicle tables so the freshly published migrations can run on a clean slate
-    Schema::dropIfExists('chronicle_entries');
-    Schema::dropIfExists('chronicle_checkpoints');
-
     $this->artisan('chronicle:install')
         ->expectsConfirmation('Would you like to run migrations now?', 'yes')
         ->expectsOutput('Running Migrations...')
@@ -68,13 +64,11 @@ it('prints the GitHub repo link instead of opening a browser', function () {
 });
 
 it('honours the --migrate flag without prompting', function () {
-    Schema::dropIfExists('chronicle_entries');
-    Schema::dropIfExists('chronicle_checkpoints');
-
     $this->artisan('chronicle:install', [
         '--migrate' => true,
         '--no-interaction' => true,
-    ])->assertExitCode(0);
+    ])->expectsOutput('Running Migrations...')
+        ->assertExitCode(0);
 });
 
 it('publishes migrations under their own dated filenames without duplicating on re-run', function () {

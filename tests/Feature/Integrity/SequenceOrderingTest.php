@@ -53,8 +53,10 @@ it('rejects a second entry that forks the chain head', function () {
 
     $head = Entry::query()->orderByDesc('sequence')->first();
 
-    // Attempt to insert a forked row reusing the head's sequence number.
-    expect(fn () => DB::table('chronicle_entries')->insert([
+    // Attempt to insert a forked row reusing the head's sequence number. In a
+    // savepoint: on PostgreSQL the violation aborts the transaction the test
+    // runs in, and the migrations roll back through it after the test.
+    expect(fn () => DB::transaction(fn () => DB::table('chronicle_entries')->insert([
         'id' => (string) Str::ulid(),
         'actor_type' => 'x', 'actor_id' => 'x', 'action' => 'fork',
         'subject_type' => 'x', 'subject_id' => 'x',
@@ -64,5 +66,5 @@ it('rejects a second entry that forks the chain head', function () {
         'correlation_id' => null, 'checkpoint_id' => null,
         'sequence' => $head->sequence,
         'created_at' => now(),
-    ]))->toThrow(QueryException::class);
+    ])))->toThrow(QueryException::class);
 });

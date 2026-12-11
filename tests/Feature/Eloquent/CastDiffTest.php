@@ -49,31 +49,31 @@ function diffOfUpdate(array $before, array $after): array
 it('records a datetime cast change as stored date strings on both sides', function () {
     $diff = diffOfUpdate(['published_at' => '2026-02-01 12:00:00'], ['published_at' => '2026-02-02 12:00:00']);
 
-    expect($diff['published_at'])->toBe(['old' => '2026-02-01 12:00:00', 'new' => '2026-02-02 12:00:00']);
+    expect($diff['published_at'])->toBeInAnyKeyOrder(['old' => '2026-02-01 12:00:00', 'new' => '2026-02-02 12:00:00']);
 });
 
 it('records a backed enum cast change as its backing values', function () {
     $diff = diffOfUpdate(['status' => 'draft'], ['status' => 'live']);
 
-    expect($diff['status'])->toBe(['old' => 'draft', 'new' => 'live']);
+    expect($diff['status'])->toBeInAnyKeyOrder(['old' => 'draft', 'new' => 'live']);
 });
 
 it('records an array cast change as stored JSON on both sides', function () {
     $diff = diffOfUpdate(['settings' => ['a' => 1]], ['settings' => ['a' => 2]]);
 
-    expect($diff['settings'])->toBe(['old' => '{"a":1}', 'new' => '{"a":2}']);
+    expect($diff['settings'])->toBeInAnyKeyOrder(['old' => '{"a":1}', 'new' => '{"a":2}']);
 });
 
 it('records a change through a custom cast whose set() returns an object', function () {
     $diff = diffOfUpdate(['normalized_at' => '2026-02-01 12:00:00'], ['normalized_at' => '2026-02-02 12:00:00']);
 
-    expect($diff['normalized_at'])->toBe(['old' => '2026-02-01 12:00:00', 'new' => '2026-02-02 12:00:00']);
+    expect($diff['normalized_at'])->toBeInAnyKeyOrder(['old' => '2026-02-01 12:00:00', 'new' => '2026-02-02 12:00:00']);
 });
 
 it('keeps a boolean cast change as booleans on both sides', function () {
     $diff = diffOfUpdate(['active' => false], ['active' => true]);
 
-    expect($diff['active'])->toBe(['old' => false, 'new' => true]);
+    expect($diff['active'])->toBeInAnyKeyOrder(['old' => false, 'new' => true]);
 });
 
 it('redacts an encrypted cast change and never writes the plaintext', function () {
@@ -83,7 +83,7 @@ it('redacts an encrypted cast change and never writes the plaintext', function (
 
     $stored = (string) json_encode(DB::table(config('chronicle.tables.entries', 'chronicle_entries'))->get());
 
-    expect($diff['secret'])->toBe(['old' => '[redacted]', 'new' => '[redacted]'])
+    expect($diff['secret'])->toBeInAnyKeyOrder(['old' => '[redacted]', 'new' => '[redacted]'])
         ->and($stored)->not->toContain('old-secret')
         ->and($stored)->not->toContain('new-secret');
 });

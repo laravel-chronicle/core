@@ -35,6 +35,15 @@ function insertRawEntry(string $date, string $action = 'raw.action'): void
     ]);
 }
 
+/**
+ * A date after every entry the test records, a year from now. Not a fixed far
+ * future one: MySQL's timestamp column ends in 2038.
+ */
+function futureEntryDate(): Carbon
+{
+    return Carbon::now('UTC')->addYear()->startOfDay();
+}
+
 it('compute() with no bounds returns all entries', function () {
     Chronicle::record()->actor('system')->action('a.created')->subject(ref('x'))->commit();
     Chronicle::record()->actor('system')->action('b.created')->subject(ref('x'))->commit();
@@ -55,7 +64,7 @@ it('compute() respects a from bound', function () {
 
 it('compute() respects a to bound', function () {
     Chronicle::record()->actor('system')->action('a.created')->subject(ref('x'))->commit();
-    insertRawEntry('2099-01-01 00:00:00', 'future.action');
+    insertRawEntry(futureEntryDate()->toDateTimeString(), 'future.action');
 
     $stats = LedgerStats::compute(to: Carbon::now());
 
@@ -65,11 +74,11 @@ it('compute() respects a to bound', function () {
 it('compute() respects both from and to bounds', function () {
     insertRawEntry('2023-01-01 00:00:00', 'too.old');
     Chronicle::record()->actor('system')->action('in.range')->subject(ref('x'))->commit();
-    insertRawEntry('2099-01-01 00:00:00', 'too.new');
+    insertRawEntry(futureEntryDate()->toDateTimeString(), 'too.new');
 
     $stats = LedgerStats::compute(
         from: Carbon::parse('2025-01-01'),
-        to: Carbon::parse('2099-01-01')->subSecond(),
+        to: futureEntryDate()->subSecond(),
     );
 
     expect($stats->totalEntries())->toBe(1);
