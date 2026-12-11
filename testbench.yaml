@@ -1,0 +1,5 @@
+# Larastan boots the package through Testbench. Listing the provider here
+# loads it on every boot, so PHPStan checks views and container bindings
+# the same way whatever state Testbench's package manifest is in.
+providers:
+  - Chronicle\ChronicleServiceProvider

@@ -191,13 +191,10 @@ final class ChronicleServiceProvider extends ServiceProvider
     protected function registerManager(): void
     {
         $this->app->singleton('chronicle', function (Application $app) {
-            $prePipeline = $app->make('chronicle.pipeline.pre');
-            assert($prePipeline instanceof EntryPipeline);
-
             return new ChronicleManager(
                 resolver: $app->make(ReferenceResolver::class),
                 pipeline: $app->make(EntryPipeline::class),
-                prePipeline: $prePipeline,
+                prePipeline: $app->make('chronicle.pipeline.pre'),
                 reader: $app->make(LedgerReaderContract::class),
                 drivers: $app->make(DriverResolver::class),
                 extensions: $app->make(EntryExtensionRegistry::class),
