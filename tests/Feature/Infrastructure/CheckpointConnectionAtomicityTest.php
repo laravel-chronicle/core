@@ -6,6 +6,7 @@ use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Facades\Chronicle;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 
@@ -20,6 +21,7 @@ it('rolls back checkpoint creation on non-default chronicle connection when a po
         'foreign_key_constraints' => true,
     ]);
 
+    $configured = config('chronicle.connection');
     config()->set('chronicle.connection', 'chronicle_alt');
 
     $migrationsPath = realpath(__DIR__.'/../../../database/migrations');
@@ -49,11 +51,15 @@ it('rolls back checkpoint creation on non-default chronicle connection when a po
 
     try {
         expect(fn () => app(CheckpointCreator::class)->create())
-            ->toThrow(RuntimeException::class, 'post-insert failure');
+            ->toThrow(RuntimeException::class, 'post-insert failure')
+            ->and(Checkpoint::query()->count())->toBe(0);
     } finally {
         app('events')->forget($event);
+
+        // The migrations roll back on chronicle.connection after the test:
+        // point it back before the database file goes.
+        config()->set('chronicle.connection', $configured);
+        DB::purge('chronicle_alt');
         @unlink($altDatabase);
     }
-
-    expect(Checkpoint::query()->count())->toBe(0);
 });
