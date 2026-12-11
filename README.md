@@ -849,6 +849,7 @@ Contributions are welcome. Please read: [CONTRIBUTING](https://github.com/larave
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/Jaspur"><img src="https://avatars.githubusercontent.com/u/4254854?v=4&size=100" width="100px" height="100px" alt="Jaspur"/><br /><sub><b>Jaspur</b></sub></a><br /><a href="#code-Jaspur" title="Code">💻</a> <a href="#bug-Jaspur" title="Bug reports">🐛</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/halyna-tech"><img src="https://avatars.githubusercontent.com/u/269947085?v=4&size=100" width="100px" height="100px" alt="halyna-tech"/><br /><sub><b>halyna-tech</b></sub></a><br /><a href="#code-halyna-tech" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/nsengiyumva-pro"><img src="https://avatars.githubusercontent.com/u/335571042?v=4&size=100" width="100px" height="100px" alt="Nsengiyumva Pro"/><br /><sub><b>Nsengiyumva Pro</b></sub></a><br /><a href="#bug-nsengiyumva-pro" title="Bug reports">🐛</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/hackable"><img src="https://avatars.githubusercontent.com/u/824855?v=4&size=100" width="100px" height="100px" alt="rohan"/><br /><sub><b>rohan</b></sub></a><br /><a href="#code-hackable" title="Code">💻</a></td>
     </tr>
   </tbody>
 </table>
