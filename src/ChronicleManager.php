@@ -35,6 +35,7 @@ use Chronicle\Streams\StreamSchema;
 use Chronicle\Support\ResolvedReference;
 use Chronicle\Testing\ChronicleAssertions;
 use Chronicle\Transaction\ChronicleTransaction;
+use Chronicle\Verification\VerificationRun;
 use Illuminate\Contracts\Container\BindingResolutionException;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -183,6 +184,18 @@ class ChronicleManager
         }
 
         return $names;
+    }
+
+    /**
+     * The latest `chronicle:verify` run of a stream (the default one without a
+     * name), passed or failed, or null when it never ran. Check
+     * `$run->isPassed()` to tell the two apart.
+     *
+     * @throws InvalidStreamException
+     */
+    public function lastVerification(?string $stream = null): ?VerificationRun
+    {
+        return VerificationRun::latestFor(StreamName::normalize($stream));
     }
 
     /**

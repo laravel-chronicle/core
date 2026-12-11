@@ -14,6 +14,7 @@ use Chronicle\Streams\LedgerStream;
 use Chronicle\Support\ResolvedReference;
 use Chronicle\Testing\ChronicleAssertions;
 use Chronicle\Transaction\ChronicleTransaction;
+use Chronicle\Verification\VerificationRun;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Facade;
@@ -38,6 +39,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static EntryBuilder record()
  * @method static LedgerStream stream(string $name)
  * @method static list<string> streams()
+ * @method static VerificationRun|null lastVerification(?string $stream = null)
  * @method static string resolveStream(array<string, mixed> $payload)
  * @method static void extendDriver(string $name, callable $factory)
  * @method static void extendEntry(EntryExtension|string $extension)
