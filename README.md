@@ -619,7 +619,7 @@ Upgrading an existing ledger? Run `chronicle:checkpoints:backfill` once so histo
 
 ### Did the last verification pass?
 
-Every `chronicle:verify` that verifies something records its outcome, passed or failed, in `chronicle_verification_runs`: one row per stream, with the mode (`full`, `resume`, `since-last-checkpoint`, `from-checkpoint`, `checkpoints-only`, `entry-range`, or `anchors` for a failed `--anchors` check), the entries checked, when it started and finished and, for a failure, the verifier's failure code, the id of the entry (or checkpoint) it stopped at and that entry's sequence. No payload data is kept. `--all-streams` records one run per stream and still exits non-zero if any failed.
+Every `chronicle:verify` that verifies a stream, in whole or in part, records its outcome, passed or failed, in `chronicle_verification_runs`: one row per stream, with the mode (`full`, `resume`, `since-last-checkpoint`, `from-checkpoint`, `checkpoints-only`, `entry-range`, or `anchors` for a failed `--anchors` check), the entries checked, when it started and finished and, for a failure, the verifier's failure code, the id of the entry (or checkpoint) it stopped at and that entry's sequence. No payload data is kept. `--all-streams` records one run per stream and still exits non-zero if any failed. A single-entry check (`--entry`) records nothing: one entry says nothing about the stream.
 
 ```php
 use Chronicle\Facades\Chronicle;
@@ -633,7 +633,11 @@ $run->failure_id;       // the entry it stopped at
 $run->failure_sequence; // and its sequence in the stream
 ```
 
-`VerificationRun` also offers the scopes `passed()`, `failed()`, `forStream($stream)` and `latestFirst()`, and `VerificationRun::latestFor($stream)`. `--resume` continues only from a **passed** run of a full or resumed verification; a failed run, or one of a partial mode, is never a resume point. Rows written before failures were recorded all read as passed. This needs the `add_outcome_to_chronicle_verification_runs` migration.
+`VerificationRun` also offers the scopes `passed()`, `failed()`, `forStream($stream)` and `latestFirst()`, and `VerificationRun::latestFor($stream)`. `--resume` continues only from a **passed** run of a full or resumed verification; a failed run, or one of a partial mode, is never a resume point.
+
+A failure holds until the whole stream verifies again. After a failed run, in any mode, the next `--resume` walks the stream from its start instead of continuing from an earlier checkpoint, and it keeps doing so until that walk passes. So an application that runs `--resume` on a schedule and checks `lastVerification()` goes on seeing the failure until the ledger is put right; a resume that skips the damaged part cannot replace it with a pass.
+
+Rows written before failures were recorded all read as passed. The timing and failure columns come with the `add_outcome_to_chronicle_verification_runs` migration. If the code is deployed before it runs, `chronicle:verify` keeps working and still records whether each run passed; `started_at`, `finished_at` and the three `failure_*` attributes are null on those runs.
 
 ### Verifying an arbitrary entry range
 

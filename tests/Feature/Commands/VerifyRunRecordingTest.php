@@ -154,35 +154,59 @@ it('records a failed checkpoints-only run with the checkpoint it stopped at', fu
         ->and($run->failure_sequence)->toBeNull();
 });
 
-it('does not resume from a failed run', function () {
+it('walks the whole stream on resume after a failed run, until a full walk passes', function () {
     recordRunEntries(2);
     $first = app(CheckpointCreator::class)->create();
     $this->artisan('chronicle:verify')->assertSuccessful();
 
     recordRunEntries(2);
-    app(CheckpointCreator::class)->create();
-    tamperRunEntry(1);
+    $second = app(CheckpointCreator::class)->create();
+    $tampered = tamperRunEntry(1);
 
-    // The tamper is in the part a resume from the first checkpoint no longer reads,
-    // so only a full run notices it, and it fails.
+    // The tamper is in the part a resume from the first checkpoint no longer
+    // reads, so only a walk of the whole stream notices it.
     $this->artisan('chronicle:verify')->assertExitCode(1);
 
-    $passed = VerificationRun::query()->passed()->sole();
+    // Resuming from the passed run would read entries 3 and 4, pass, and
+    // leave a pass as the last verification. The failure holds instead.
+    foreach ([1, 2] as $ignored) {
+        $this->artisan('chronicle:verify', ['--resume' => true])
+            ->expectsOutput('A verification failed since the last full pass; running full verification.')
+            ->assertExitCode(1);
 
-    expect(VerificationRun::query()->failed()->count())->toBe(1);
+        $last = Chronicle::lastVerification();
 
-    // Resume continues from the last PASSED run (the first checkpoint), not from
-    // the failed one, which stood at the second.
+        expect($last?->isPassed())->toBeFalse()
+            ->and($last?->mode)->toBe('full')
+            ->and($last?->failure_id)->toBe($tampered->id);
+    }
+
+    expect(VerificationRun::query()->passed()->sole()->last_checkpoint_id)->toBe($first->id)
+        ->and(VerificationRun::query()->failed()->count())->toBe(3);
+
+    // The ledger is put right: the next resume still walks all of it, passes,
+    // and is a resume point again.
+    DB::table('chronicle_entries')->where('id', $tampered->id)->update(['payload_hash' => $tampered->payload_hash]);
+
     $this->artisan('chronicle:verify', ['--resume' => true])
-        ->expectsOutputToContain('Records checked: 2')
+        ->expectsOutput('A verification failed since the last full pass; running full verification.')
+        ->expectsOutputToContain('Entries checked: 4')
         ->assertSuccessful();
 
-    expect($passed->last_checkpoint_id)->toBe($first->id);
+    expect(Chronicle::lastVerification()?->last_checkpoint_id)->toBe($second->id);
+
+    recordRunEntries(1);
+
+    $this->artisan('chronicle:verify', ['--resume' => true])
+        ->expectsOutputToContain('Records checked: 1')
+        ->assertSuccessful();
+
+    expect(Chronicle::lastVerification()?->mode)->toBe('resume');
 });
 
-it('ignores a failed run that points at a checkpoint, whatever wrote it', function () {
+it('never resumes from a failed run that points at a checkpoint, whatever wrote it', function () {
     recordRunEntries(2);
-    $first = app(CheckpointCreator::class)->create();
+    app(CheckpointCreator::class)->create();
     $this->artisan('chronicle:verify')->assertSuccessful();
 
     recordRunEntries(2);
@@ -197,7 +221,8 @@ it('ignores a failed run that points at a checkpoint, whatever wrote it', functi
     ]);
 
     $this->artisan('chronicle:verify', ['--resume' => true])
-        ->expectsOutputToContain('Records checked: 2')
+        ->expectsOutput('A verification failed since the last full pass; running full verification.')
+        ->expectsOutputToContain('Entries checked: 4')
         ->assertSuccessful();
 
     expect(VerificationRun::query()->failed()->count())->toBe(1);
@@ -211,8 +236,45 @@ it('walks the whole stream on resume when every earlier run failed', function ()
     $this->artisan('chronicle:verify')->assertExitCode(1);
 
     $this->artisan('chronicle:verify', ['--resume' => true])
-        ->expectsOutput('Resume found no previous run; running full verification.')
+        ->expectsOutput('A verification failed since the last full pass; running full verification.')
         ->assertExitCode(1);
+});
+
+it('walks the whole stream on resume after a failed run of a partial mode', function () {
+    recordRunEntries(2);
+    app(CheckpointCreator::class)->create();
+    $this->artisan('chronicle:verify')->assertSuccessful();
+
+    recordRunEntries(2);
+    $from = Entry::query()->inStream('default')->where('sequence', 1)->firstOrFail();
+    $to = Entry::query()->inStream('default')->where('sequence', 2)->firstOrFail();
+    $tampered = tamperRunEntry(2);
+
+    // A range the resume would not read again.
+    $this->artisan('chronicle:verify', ['--from' => $from->id, '--to' => $to->id])->assertExitCode(1);
+
+    expect(Chronicle::lastVerification()?->mode)->toBe('entry-range');
+
+    $this->artisan('chronicle:verify', ['--resume' => true])
+        ->expectsOutput('A verification failed since the last full pass; running full verification.')
+        ->assertExitCode(1);
+
+    expect(Chronicle::lastVerification()?->failure_id)->toBe($tampered->id);
+});
+
+it('leaves the failed run of another stream out of a resume', function () {
+    recordRunEntries(2, 'tenant:1');
+    app(CheckpointCreator::class)->create('tenant:1');
+    recordRunEntries(2, 'tenant:2');
+    tamperRunEntry(1, 'tenant:2');
+
+    $this->artisan('chronicle:verify', ['--all-streams' => true])->assertExitCode(1);
+
+    recordRunEntries(1, 'tenant:1');
+
+    $this->artisan('chronicle:verify', ['--resume' => true, '--stream' => 'tenant:1'])
+        ->expectsOutputToContain('Records checked: 1')
+        ->assertSuccessful();
 });
 
 it('never takes a partial mode run as a resume point', function () {
@@ -284,6 +346,92 @@ it('reads rows written before failures were recorded as passed', function () {
         ->and(VerificationRun::query()->failed()->count())->toBe(0)
         ->and(VerificationRun::query()->resumable()->count())->toBe(1)
         ->and($run->started_at)->toBeNull();
+});
+
+/*
+ * The new code on the old schema: a deploy that switches the code first and
+ * migrates afterwards. Verification must go on, and still say whether it passed.
+ */
+it('verifies and records the outcome before the outcome migration ran', function () {
+    outcomeMigrationFile()->down();
+
+    try {
+        recordRunEntries(2);
+        app(CheckpointCreator::class)->create();
+
+        $this->artisan('chronicle:verify')
+            ->expectsOutputToContain('Ledger integrity OK')
+            ->assertSuccessful();
+
+        $passed = DB::table('chronicle_verification_runs')->sole();
+
+        expect($passed->status)->toBe('completed')
+            ->and($passed->mode)->toBe('full')
+            ->and((int) $passed->verified_count)->toBe(2)
+            ->and($passed->last_checkpoint_id)->not->toBeNull()
+            ->and(property_exists($passed, 'started_at'))->toBeFalse();
+
+        recordRunEntries(1);
+
+        $this->artisan('chronicle:verify', ['--resume' => true])
+            ->expectsOutputToContain('Records checked: 1')
+            ->assertSuccessful();
+
+        tamperRunEntry(1);
+
+        $this->artisan('chronicle:verify')
+            ->expectsOutputToContain('Integrity violation detected.')
+            ->assertExitCode(1);
+
+        $last = Chronicle::lastVerification();
+
+        expect($last?->isPassed())->toBeFalse()
+            ->and($last?->failure_code)->toBeNull()
+            ->and(VerificationRun::query()->failed()->count())->toBe(1);
+
+        // The failure holds on the old schema too.
+        $this->artisan('chronicle:verify', ['--resume' => true])
+            ->expectsOutput('A verification failed since the last full pass; running full verification.')
+            ->assertExitCode(1);
+    } finally {
+        outcomeMigrationFile()->up();
+    }
+
+    // Once migrated, the rows written before read as what they were.
+    expect(VerificationRun::query()->passed()->count())->toBe(2)
+        ->and(VerificationRun::query()->failed()->count())->toBe(2)
+        ->and(Chronicle::lastVerification()?->started_at)->toBeNull();
+});
+
+it('verifies every stream before the outcome migration ran', function () {
+    outcomeMigrationFile()->down();
+
+    try {
+        recordRunEntries(2, 'tenant:1');
+        recordRunEntries(2, 'tenant:2');
+        recordRunEntries(2, 'tenant:3');
+        tamperRunEntry(2, 'tenant:2');
+
+        $this->artisan('chronicle:verify', ['--all-streams' => true])
+            ->expectsOutputToContain('1 of 3 stream(s) failed verification: tenant:2')
+            ->assertExitCode(1);
+
+        expect(VerificationRun::query()->count())->toBe(3)
+            ->and(VerificationRun::latestFor('tenant:1')?->isPassed())->toBeTrue()
+            ->and(VerificationRun::latestFor('tenant:2')?->isPassed())->toBeFalse()
+            ->and(VerificationRun::latestFor('tenant:3')?->isPassed())->toBeTrue();
+    } finally {
+        outcomeMigrationFile()->up();
+    }
+});
+
+it('records nothing for a single-entry check', function () {
+    recordRunEntries(1);
+
+    $this->artisan('chronicle:verify', ['--entry' => Entry::query()->firstOrFail()->id])->assertSuccessful();
+
+    expect(VerificationRun::query()->count())->toBe(0)
+        ->and(Chronicle::lastVerification())->toBeNull();
 });
 
 it('removes its columns on rollback and puts them back', function () {

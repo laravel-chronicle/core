@@ -463,13 +463,22 @@ final class VerifyEntryCommand extends Command
             return $this->verifyLedger($verifier);
         }
 
-        // Only a run that passed over the whole stream is a resume point. A
-        // failed run, or a partial mode's, vouches for nothing before its checkpoint.
+        // What decides is the latest run that either walked the stream from
+        // its start or failed, in whatever mode. A failure holds until a walk
+        // of the whole stream passes: resuming past it would read only the
+        // entries after an earlier checkpoint, pass, and leave a pass as the
+        // stream's last recorded verification.
         $lastRun = VerificationRun::query()
             ->forStream($this->stream)
-            ->resumable()
+            ->decidingResume()
             ->latestFirst()
             ->first();
+
+        if ($lastRun !== null && ! $lastRun->isPassed()) {
+            $this->warn('A verification failed since the last full pass; running full verification.');
+
+            return $this->verifyLedger($verifier);
+        }
 
         $checkpoint = $lastRun?->last_checkpoint_id === null
             ? null
@@ -493,6 +502,21 @@ final class VerifyEntryCommand extends Command
         return Schema::connection($connection)->hasTable($table);
     }
 
+    /**
+     * Whether the runs table has the columns of the
+     * `add_outcome_to_chronicle_verification_runs` migration. Looked at for
+     * every run recorded, never remembered: the migration can land between two
+     * streams of one invocation.
+     */
+    protected function outcomeColumnsAvailable(): bool
+    {
+        $table = Config::string('chronicle.tables.verification_runs', 'chronicle_verification_runs');
+        /** @var string|null $connection */
+        $connection = Config::get('chronicle.connection');
+
+        return Schema::connection($connection)->hasColumns($table, VerificationRun::OUTCOME_COLUMNS);
+    }
+
     protected function recordResult(string $mode, VerificationResult $result): void
     {
         $this->recordRun(
@@ -507,6 +531,10 @@ final class VerifyEntryCommand extends Command
      * Record how verification of the stream went: a pass, or with a failure
      * code a failure and where it stopped. Only a pass of a mode that walks the
      * stream from its start carries a checkpoint, the one `--resume` continues from.
+     *
+     * When the code is deployed before the outcome migration, the run is
+     * written with the columns the table had before it: `status` still says
+     * whether it passed, and the timing and the place of a failure are left out.
      */
     protected function recordRun(string $mode, int $verifiedCount, ?string $failureCode = null, ?string $failureId = null): void
     {
@@ -527,18 +555,25 @@ final class VerifyEntryCommand extends Command
                 ->value('id');
         }
 
-        VerificationRun::create([
+        $run = [
             'mode' => $mode,
             'stream' => $this->stream,
             'last_checkpoint_id' => $lastCheckpointId,
             'verified_count' => $verifiedCount,
             'status' => $passed ? VerificationRun::STATUS_PASSED : VerificationRun::STATUS_FAILED,
-            'started_at' => $this->startedAt,
-            'finished_at' => now(),
-            'failure_code' => $failureCode,
-            'failure_id' => $failureId,
-            'failure_sequence' => $failureId === null ? null : $this->sequenceForEntry($failureId),
-        ]);
+        ];
+
+        if ($this->outcomeColumnsAvailable()) {
+            $run += [
+                'started_at' => $this->startedAt,
+                'finished_at' => now(),
+                'failure_code' => $failureCode,
+                'failure_id' => $failureId,
+                'failure_sequence' => $failureId === null ? null : $this->sequenceForEntry($failureId),
+            ];
+        }
+
+        VerificationRun::create($run);
     }
 
     protected function verifyAnchors(AnchorVerifier $anchorVerifier): int

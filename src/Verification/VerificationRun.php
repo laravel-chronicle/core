@@ -17,7 +17,11 @@ use Illuminate\Support\Facades\Config;
  * A passed run of a full or resumed verification also marks progress: it
  * records the last fully-verified checkpoint so `--resume` can continue from
  * there instead of re-walking from genesis. A failed run, and the runs of the
- * partial modes, never do (see {@see self::scopeResumable()}).
+ * partial modes, never do (see {@see self::scopeResumable()}), and a failed
+ * run of any mode makes the next `--resume` walk the whole stream.
+ *
+ * The timing and failure attributes are null on a run written before the
+ * `add_outcome_to_chronicle_verification_runs` migration ran.
  *
  * @property string $id
  * @property string $mode
@@ -49,6 +53,14 @@ class VerificationRun extends Model
      * them vouches for everything up to its checkpoint.
      */
     public const RESUMABLE_MODES = ['full', 'resume'];
+
+    /**
+     * The columns the `add_outcome_to_chronicle_verification_runs` migration
+     * adds. A run is written without them until it has run.
+     *
+     * @var list<string>
+     */
+    public const OUTCOME_COLUMNS = ['started_at', 'finished_at', 'failure_code', 'failure_id', 'failure_sequence'];
 
     public $incrementing = false;
 
@@ -151,6 +163,22 @@ class VerificationRun extends Model
     public function scopeResumable(Builder $query): Builder
     {
         return $query->passed()->whereIn('mode', self::RESUMABLE_MODES);
+    }
+
+    /**
+     * The runs that decide what `--resume` does next: those that walked the
+     * stream from its start, and every failed one, whatever its mode. When the
+     * latest of them failed, the stream is walked whole again; when it passed,
+     * it is a resume point (see {@see self::scopeResumable()}).
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeDecidingResume(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q) => $q
+            ->whereIn('mode', self::RESUMABLE_MODES)
+            ->orWhere('status', self::STATUS_FAILED));
     }
 
     /**
