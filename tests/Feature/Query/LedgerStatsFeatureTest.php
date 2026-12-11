@@ -111,15 +111,26 @@ it('checkpointCount() reflects created checkpoints', function () {
 });
 
 it('compute() queries the connection configured in chronicle.connection, not the default', function () {
-    // The TestCase configures both 'testing' (default) and 'chronicle_testing'
-    // as separate in-memory SQLite databases. Migrations run on 'testing' only,
-    // so 'chronicle_testing' has no tables.
+    // A connection without Chronicle's tables, whatever driver the suite runs
+    // on: 'chronicle_testing' is the same database as the default one on MySQL
+    // and PostgreSQL, so it has the tables there.
     //
-    // Pointing chronicle.connection to 'chronicle_testing' and calling compute()
-    // must throw a QueryException (no such table). If compute() used the default
-    // connection instead, it would return silently with zero entries.
-    config()->set('chronicle.connection', 'chronicle_testing');
+    // Pointing chronicle.connection at it and calling compute() must throw a
+    // QueryException (no such table). If compute() used the default connection
+    // instead, it would return silently with zero entries.
+    config()->set('database.connections.chronicle_empty', [
+        'driver' => 'sqlite',
+        'database' => ':memory:',
+        'prefix' => '',
+    ]);
+    $configured = config('chronicle.connection');
+    config()->set('chronicle.connection', 'chronicle_empty');
 
-    expect(fn () => LedgerStats::compute())
-        ->toThrow(QueryException::class);
+    try {
+        expect(fn () => LedgerStats::compute())
+            ->toThrow(QueryException::class);
+    } finally {
+        // The migrations roll back on chronicle.connection after the test.
+        config()->set('chronicle.connection', $configured);
+    }
 });

@@ -16,5 +16,5 @@ it('records a value object a prepare extension converts before validation', func
         ->change('total', Currency::fromMinorAmount(500), Currency::fromMinorAmount(750))
         ->commit();
 
-    expect(Entry::firstOrFail()->diff)->toBe(['total' => ['old' => 500, 'new' => 750]]);
+    expect(Entry::firstOrFail()->diff)->toBeInAnyKeyOrder(['total' => ['old' => 500, 'new' => 750]]);
 });

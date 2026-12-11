@@ -21,6 +21,34 @@ pest()->extends(TestCase::class)
 uses(UiTestCase::class)->in(__DIR__.'/Feature/UI');
 
 /**
+ * Like toBe(), but the keys of an associative array (nested ones too) may come
+ * in any order. MySQL's json type stores object keys in its own order, so a
+ * decoded column does not keep the order it was written in. Values are still
+ * compared strictly, and a list keeps its order.
+ */
+expect()->extend('toBeInAnyKeyOrder', function (array $expected) {
+    return $this->and(sortKeysDeep($this->value))->toBe(sortKeysDeep($expected));
+});
+
+/**
+ * Sort the keys of every associative array in $value, at any depth.
+ */
+function sortKeysDeep(mixed $value): mixed
+{
+    if (! is_array($value)) {
+        return $value;
+    }
+
+    $value = array_map(sortKeysDeep(...), $value);
+
+    if (! array_is_list($value)) {
+        ksort($value);
+    }
+
+    return $value;
+}
+
+/**
  * Create a plain object reference for use as an actor / subject in tests.
  * DefaultReferenceResolver resolves any object with a public $id property.
  */

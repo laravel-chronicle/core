@@ -46,7 +46,7 @@ it('records a PII-free subject.erased proof', function () {
     // Subject ref preserved; proof is readable cleartext; no erased PII anywhere.
     expect($proof->subject_type)->toBe('stdClass')
         ->and($proof->subject_id)->toBe('s2')
-        ->and($proof->decryptedMetadata())->toBe(['requester' => 'dpo@acme.test', 'reason' => 'gdpr-request'])
+        ->and($proof->decryptedMetadata())->toBeInAnyKeyOrder(['requester' => 'dpo@acme.test', 'reason' => 'gdpr-request'])
         ->and(json_encode($proof->getAttributes()))->not->toContain('client@example.com');
 });
 
