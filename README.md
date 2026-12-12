@@ -658,6 +658,32 @@ The hold is about `--resume` continuing past a failure. A plain `chronicle:verif
 
 Rows written before failures were recorded all read as passed. The timing and failure columns come with the `add_outcome_to_chronicle_verification_runs` migration. If the code is deployed before it runs, `chronicle:verify` keeps working and still records whether each run passed; `started_at`, `finished_at` and the three `failure_*` attributes are null on those runs.
 
+### Alerting on a failed verification
+
+Chronicle fires an event when a verification passes or fails. Listen to the failures and alert however you like:
+
+```php
+use Chronicle\Events\VerificationFailed;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
+
+Event::listen(function (VerificationFailed $event) {
+    Log::critical('Chronicle verification failed', [
+        'stream' => $event->stream,
+        'code' => $event->failureCode,   // 'chain_hash_mismatch'
+        'entry' => $event->entryId,      // or $event->checkpointId
+        'sequence' => $event->sequence,
+    ]);
+});
+```
+
+- `VerificationPassed` / `VerificationFailed` for the ledger, `ExportVerificationPassed` / `ExportVerificationFailed` for exports, `AnchorVerificationPassed` / `AnchorVerificationFailed` for anchors. They carry ids and codes, no entry content.
+- The commands fire them, and so do `IntegrityVerifier`, `EntryVerifier`, `ExportVerifier` and `AnchorVerifier` when you call them yourself. `->withoutEvents()` gives you a verifier that fires none. `CheckpointChainVerifier` fires none of its own, as it is cheap enough to run on every page load; `chronicle:verify --checkpoints-only` does.
+- What a listener throws is reported to your exception handler. The result and the exit code stay the same.
+- A command that crashes, never starts or has nothing to verify fires no event. Keep an alert on the exit code of your scheduled runs as well, for example with `emailOutputOnFailure()`.
+
+See [Events](https://laravel-chronicle.dev/docs/events).
+
 ### Verifying an arbitrary entry range
 
 To verify a span of entries without working out checkpoint bounds yourself, pass
@@ -784,7 +810,7 @@ See the [Artisan Commands reference](https://laravel-chronicle.dev/docs/artisan-
 - **FIFO queue support** - order-preserving async writes on SQS FIFO and Laravel Cloud managed FIFO queues
 - **Retention & pruning** with checkpoint-aware deletion
 - **Read-only web UI** (optional Blade interface)
-- **Events** - `EntryRecorded` and `EntryRejected`
+- **Events** - `EntryRecorded` and `EntryRejected`, and passed / failed events for ledger, export and anchor verification
 - **Testing helpers** - `Chronicle::fake()` with fluent assertions, plus `LedgerSeeder` for verifiable DB-backed test ledgers
 
 ---
