@@ -6,6 +6,7 @@ namespace Chronicle;
 
 use Chronicle\Anchoring\AnchorManager;
 use Chronicle\Anchoring\CheckpointAnchorer;
+use Chronicle\Auth\AuthEventRecorder;
 use Chronicle\Console\Commands\AnchorRetryCommand;
 use Chronicle\Console\Commands\AnchorVerifyCommand;
 use Chronicle\Console\Commands\CheckpointsBackfillCommand;
@@ -106,6 +107,7 @@ final class ChronicleServiceProvider extends ServiceProvider
         $this->bootUi();
 
         $this->registerQueueListeners();
+        $this->registerAuthEventListeners();
 
         if ($this->app->runningInConsole()) {
             $this->commands([
@@ -313,6 +315,21 @@ final class ChronicleServiceProvider extends ServiceProvider
                 }
             );
         }
+    }
+
+    /**
+     * @throws BindingResolutionException
+     */
+    protected function registerAuthEventListeners(): void
+    {
+        if (! Config::boolean('chronicle.auth_events.enabled', false)) {
+            return;
+        }
+
+        /** @var Dispatcher $events */
+        $events = $this->app->make(Dispatcher::class);
+
+        $events->subscribe(AuthEventRecorder::class);
     }
 
     protected function registerQueueContext(): void

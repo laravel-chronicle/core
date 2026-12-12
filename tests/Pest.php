@@ -2,17 +2,22 @@
 
 declare(strict_types=1);
 
+use Chronicle\Auth\AuthEventRecorder;
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Entry\PendingEntry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Tests\Fakes\FakeSqsQueue;
+use Chronicle\Tests\Fakes\FakeUser;
+use Chronicle\Tests\Fakes\InMemoryUserProvider;
 use Chronicle\Tests\Feature\UI\UiTestCase;
 use Chronicle\Tests\TestCase;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 
 pest()->extends(TestCase::class)
@@ -171,4 +176,39 @@ function seedUiEntries(int $count = 5): void
 function sqsOptionsFor(object $job, ?string $queue, string $connectionDefault = 'default'): array
 {
     return (new FakeSqsQueue($connectionDefault))->getQueueableOptions($job, $queue, '{}');
+}
+
+/**
+ * Two accounts the `web` guard can sign in, both with the password `secret-pw`:
+ * a@example.com (id 1) and b@example.com (id 2).
+ *
+ * @return array{FakeUser, FakeUser}
+ */
+function authUsers(): array
+{
+    $users = array_map(
+        fn (int $id, string $email) => (new FakeUser)->forceFill(['id' => $id, 'email' => $email, 'password' => 'secret-pw']),
+        [1, 2],
+        ['a@example.com', 'b@example.com'],
+    );
+
+    config([
+        'app.key' => 'base64:'.base64_encode(str_repeat('a', 32)),
+        'auth.providers.users' => ['driver' => 'memory'],
+    ]);
+    Auth::provider('memory', fn () => new InMemoryUserProvider($users));
+
+    return $users;
+}
+
+/**
+ * Turn on auth event recording the way the service provider does at boot.
+ *
+ * @param  array<string, mixed>  $config
+ */
+function recordAuthEvents(array $config = []): void
+{
+    config(['chronicle.auth_events' => ['enabled' => true, ...$config]]);
+
+    Event::subscribe(AuthEventRecorder::class);
 }
