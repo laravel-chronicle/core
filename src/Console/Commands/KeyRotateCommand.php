@@ -5,20 +5,22 @@ declare(strict_types=1);
 namespace Chronicle\Console\Commands;
 
 use Chronicle\Checkpoints\CheckpointCreator;
+use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\LegacySigningConfigAdapter;
+use Chronicle\Streams\StreamName;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Config;
 use Throwable;
 
 /**
- * Artisan command that creates a boundary checkpoint and prints instructions for activating a new signing key.
+ * Artisan command that creates a boundary checkpoint in every stream and prints instructions for activating a new signing key.
  */
 final class KeyRotateCommand extends Command
 {
     protected $signature = 'chronicle:key:rotate
         {newKeyId : ID of the signing key to rotate to (must exist in signing.keys)}';
 
-    protected $description = 'Create a boundary checkpoint and print instructions for activating a new signing key';
+    protected $description = 'Create a boundary checkpoint in every stream and print instructions for activating a new signing key';
 
     public function handle(CheckpointCreator $creator): int
     {
@@ -67,30 +69,60 @@ final class KeyRotateCommand extends Command
             return self::FAILURE;
         }
 
-        // Create boundary checkpoint at current ledger head (signed with the CURRENT active key)
+        // Create a boundary checkpoint at the head of every stream (signed with the CURRENT active key)
         $this->line('Creating boundary checkpoint before rotation...');
 
-        try {
-            $checkpoint = $creator->create();
-        } catch (Throwable $e) {
-            $this->error('Failed to create boundary checkpoint: '.$e->getMessage());
+        $streams = $this->streamsWithEntries();
 
-            return self::FAILURE;
+        // Nothing recorded anywhere: let the creator say so.
+        foreach ($streams ?: [StreamName::DEFAULT] as $stream) {
+            try {
+                $checkpoint = $creator->create($stream);
+            } catch (Throwable $e) {
+                $this->error('Failed to create boundary checkpoint'.$this->inStream($stream).': '.$e->getMessage());
+
+                return self::FAILURE;
+            }
+
+            $this->info('✓ Boundary checkpoint created');
+
+            if (! StreamName::isDefault($stream)) {
+                $this->line('  Stream:    '.$stream);
+            }
+
+            $this->line('  ID:        '.$checkpoint->id);
+            $this->line('  Algorithm: '.$checkpoint->algorithm);
+            $this->line('  Key:       '.$checkpoint->key_id);
+            $this->newLine();
         }
 
-        $this->info('✓ Boundary checkpoint created');
-        $this->line('  ID:        '.$checkpoint->id);
-        $this->line('  Algorithm: '.$checkpoint->algorithm);
-        $this->line('  Key:       '.$checkpoint->key_id);
-        $this->newLine();
         $this->info('Rotation ready. To activate '.$newKeyId.', update your environment:');
         $this->newLine();
         $this->line('  CHRONICLE_ACTIVE_KEY='.$newKeyId);
         $this->newLine();
         $this->line('After deploying the updated environment:');
         $this->line('  php artisan chronicle:key:list');
-        $this->line('  php artisan chronicle:verify');
+        $this->line('  php artisan chronicle:verify'.(in_array($streams, [[], [StreamName::DEFAULT]], true) ? '' : ' --all-streams'));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The streams a boundary checkpoint can be created in. One whose entries
+     * were all pruned has no head to sign.
+     *
+     * @return list<string>
+     */
+    protected function streamsWithEntries(): array
+    {
+        return array_values(array_filter(
+            array_unique([StreamName::DEFAULT, ...Chronicle::streams()]),
+            fn (string $stream): bool => Chronicle::newEntryQuery()->where('stream', $stream)->exists(),
+        ));
+    }
+
+    protected function inStream(string $stream): string
+    {
+        return StreamName::isDefault($stream) ? '' : " in stream [$stream]";
     }
 }
