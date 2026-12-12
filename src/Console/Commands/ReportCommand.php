@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Console\Commands;
 
 use Carbon\Carbon;
+use Chronicle\Console\Concerns\ChecksStream;
 use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Reports\ComplianceReport;
 use Chronicle\Streams\StreamName;
@@ -16,6 +17,8 @@ use Throwable;
  */
 final class ReportCommand extends Command
 {
+    use ChecksStream;
+
     protected $signature = 'chronicle:report
         {path : File path where the HTML report will be written}
         {--from= : Start of reporting period (Y-m-d or ISO 8601)}
@@ -43,6 +46,14 @@ final class ReportCommand extends Command
         } catch (InvalidStreamException $e) {
             $this->error('Report generation failed.');
             $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
+
+        $missing = $this->whyStreamIsMissing($stream);
+
+        if ($missing !== null) {
+            $this->error("Nothing was reported: $missing".(StreamName::isDefault($stream) ? ' Use --stream=<name>.' : ''));
 
             return self::FAILURE;
         }

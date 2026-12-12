@@ -232,8 +232,9 @@ php artisan chronicle:legal-hold place 'App\Models\User' 42 --stream=tenant:12:l
 
 Without `--stream`, `chronicle:verify`, `chronicle:checkpoint`, `chronicle:export` and
 `chronicle:report` work on the `default` stream, exactly as before streams existed, and
-`chronicle:verify` says so when other streams exist. It fails when it would verify nothing: when every
-entry is in other streams, or when the stream you name does not exist. `chronicle:stats`,
+`chronicle:verify` says so when other streams exist. Verifying, exporting and reporting fail when there
+is nothing to work on: when every entry is in other streams, or when the stream you name does not
+exist. `chronicle:stats`,
 `chronicle:prune` and `chronicle:legal-hold` cover every stream unless you name one, and
 `chronicle:key:rotate` creates its boundary checkpoint in every stream. In code:
 

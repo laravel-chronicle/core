@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Chronicle\Console\Commands;
 
+use Chronicle\Console\Concerns\ChecksStream;
 use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Exports\ExportManager;
 use Chronicle\Streams\StreamName;
@@ -15,6 +16,8 @@ use Throwable;
  */
 final class ExportCommand extends Command
 {
+    use ChecksStream;
+
     /**
      * The command signature.
      */
@@ -43,6 +46,14 @@ final class ExportCommand extends Command
         } catch (InvalidStreamException $e) {
             $this->error('Export failed.');
             $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
+
+        $missing = $this->whyStreamIsMissing($stream);
+
+        if ($missing !== null) {
+            $this->error("Nothing was exported: $missing".(StreamName::isDefault($stream) ? ' Use --stream=<name>.' : ''));
 
             return self::FAILURE;
         }

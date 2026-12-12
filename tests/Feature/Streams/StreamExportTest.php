@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Chronicle\Entry\Entry;
 use Chronicle\Exports\ExportManager;
 use Chronicle\Exports\ExportSigner;
 use Chronicle\Facades\Chronicle;
@@ -252,4 +253,67 @@ it('verifies a stream export of a ledger that was written with the facade only',
     app(ExportManager::class)->export($path, 'tenant:1');
 
     expect(app(ExportVerifier::class)->verify($path)->isValid())->toBeTrue();
+});
+
+it('fails to export when every entry is in another stream, and writes nothing', function (array $options) {
+    recordInStream('tenant:1');
+    recordInStream('tenant:2');
+    $path = exportPath($this);
+
+    $this->artisan('chronicle:export', ['path' => $path, ...$options])
+        ->expectsOutputToContain('Nothing was exported: the default stream has no entries, and 2 other stream(s) exist. Use --stream=<name>.')
+        ->doesntExpectOutputToContain('completed successfully')
+        ->assertExitCode(1);
+
+    expect(File::exists($path))->toBeFalse();
+})->with(['plain' => [[]], 'default named' => [['--stream' => 'default']]]);
+
+it('fails to export a stream that does not exist, and writes nothing', function () {
+    recordInStream('default');
+    $path = exportPath($this);
+
+    $this->artisan('chronicle:export', ['path' => $path, '--stream' => 'tenant:99'])
+        ->expectsOutputToContain('Nothing was exported: stream [tenant:99] does not exist. Names are case-sensitive.')
+        ->assertExitCode(1);
+
+    expect(File::exists($path))->toBeFalse();
+});
+
+it('still exports an empty ledger and a stream whose entries were all pruned', function () {
+    $this->artisan('chronicle:export', ['path' => exportPath($this)])
+        ->expectsOutputToContain('Entries exported: 0')
+        ->assertExitCode(0);
+
+    recordInStream('default');
+    recordInStream('tenant:1');
+    Entry::query()->inStream('tenant:1')->toBase()->delete();
+
+    $this->artisan('chronicle:export', ['path' => exportPath($this), '--stream' => 'tenant:1'])
+        ->expectsOutputToContain('Entries exported: 0')
+        ->assertExitCode(0);
+});
+
+it('fails to report on a stream with nothing recorded in it, and writes nothing', function (array $options, string $reason) {
+    recordInStream('tenant:1');
+    $path = exportPath($this).'.html';
+
+    $this->artisan('chronicle:report', ['path' => $path, ...$options])
+        ->expectsOutputToContain("Nothing was reported: $reason")
+        ->doesntExpectOutputToContain('generated successfully')
+        ->assertExitCode(1);
+
+    expect(File::exists($path))->toBeFalse();
+})->with([
+    'plain' => [[], 'the default stream has no entries, and 1 other stream(s) exist. Use --stream=<name>.'],
+    'unknown name' => [['--stream' => 'tenant:99'], 'stream [tenant:99] does not exist. Names are case-sensitive.'],
+]);
+
+it('still reports on an empty ledger', function () {
+    $path = exportPath($this).'.html';
+
+    $this->artisan('chronicle:report', ['path' => $path])
+        ->expectsOutputToContain('Entries: 0')
+        ->assertExitCode(0);
+
+    File::delete($path);
 });

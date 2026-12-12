@@ -6,6 +6,7 @@ namespace Chronicle\Console\Commands;
 
 use Carbon\CarbonInterface;
 use Chronicle\Checkpoints\Checkpoint;
+use Chronicle\Console\Concerns\ChecksStream;
 use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
@@ -33,6 +34,7 @@ use JsonException;
  */
 final class VerifyEntryCommand extends Command
 {
+    use ChecksStream;
     use VerifiesCheckpointSignature;
 
     protected $signature = 'chronicle:verify
@@ -198,43 +200,30 @@ final class VerifyEntryCommand extends Command
     }
 
     /**
-     * Whether there is anything to verify in the stream. A pass over a stream
-     * nothing was ever recorded in would read as a pass of the ledger, when the
-     * name is misspelled or every entry is in other streams. Only a ledger
-     * nothing was recorded in at all passes as empty.
+     * Whether there is anything to verify in the stream.
      *
      * A plain run verifies the default stream only; say so when others exist,
      * so an operator is not left thinking the whole ledger was checked.
      */
     protected function streamCanBeVerified(): bool
     {
-        $isDefault = StreamName::isDefault($this->stream);
-        $known = Chronicle::streams();
-        $others = count(array_diff($known, [$this->stream]));
+        $missing = $this->whyStreamIsMissing($this->stream);
 
-        if (! in_array($this->stream, $known, true) && ($others > 0 || ! $isDefault) && ! $this->streamHasRows()) {
-            $this->error($isDefault
-                ? "Nothing was verified: the default stream has no entries, and $others other stream(s) exist. Use --stream=<name> or --all-streams."
-                : "Nothing was verified: stream [{$this->stream}] does not exist. Names are case-sensitive. Use --all-streams to verify every stream.");
+        if ($missing !== null) {
+            $this->error("Nothing was verified: $missing ".(StreamName::isDefault($this->stream)
+                ? 'Use --stream=<name> or --all-streams.'
+                : 'Use --all-streams to verify every stream.'));
 
             return false;
         }
+
+        $others = count(array_diff(Chronicle::streams(), [$this->stream]));
 
         if ($others > 0 && $this->option('stream') === null) {
             $this->comment("Verifying the default stream only; $others other stream(s) exist. Use --stream=<name> or --all-streams.");
         }
 
         return true;
-    }
-
-    /**
-     * Whether the stream has entries or checkpoints, for one that is missing
-     * from the registry although it was written to.
-     */
-    protected function streamHasRows(): bool
-    {
-        return Chronicle::newEntryQuery()->where('stream', $this->stream)->exists()
-            || Checkpoint::query()->where('stream', $this->stream)->exists();
     }
 
     /**
