@@ -14,6 +14,13 @@ use Chronicle\Validation\PayloadSizeValidator;
 use Chronicle\Validation\SubjectValidator;
 use Chronicle\Validation\TagLimitValidator;
 use Chronicle\Validation\TagsValidator;
+use Illuminate\Auth\Events\Failed;
+use Illuminate\Auth\Events\Lockout;
+use Illuminate\Auth\Events\Login;
+use Illuminate\Auth\Events\Logout;
+use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Auth\Events\Registered;
+use Illuminate\Auth\Events\Verified;
 
 return [
     /*
@@ -380,6 +387,40 @@ return [
         // \Chronicle\Policy\RateLimitPolicy::class,
         // \Chronicle\Policy\TimeWindowPolicy::class,
         // \Chronicle\Policy\ContextPolicy::class,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Auth Events
+    |--------------------------------------------------------------------------
+    |
+    | Opt-in. Records Laravel's own authentication events: auth.login,
+    | auth.logout, auth.failed, auth.lockout, auth.password_reset,
+    | auth.registered and auth.verified. Set CHRONICLE_AUTH_EVENTS=true to
+    | turn it on, and remove the events you do not want from `events`.
+    |
+    | An entry that cannot be written is reported to your exception handler
+    | and the request goes on: nobody is locked out when the ledger is down.
+    |
+    */
+    'auth_events' => [
+        'enabled' => env('CHRONICLE_AUTH_EVENTS', false),
+
+        'events' => [
+            Login::class,
+            Logout::class,
+            Failed::class,
+            Lockout::class,
+            PasswordReset::class,
+            Registered::class,
+            Verified::class,
+        ],
+
+        // Login fields to keep from failed logins and lockouts, for example
+        // ['email']. What people type there is personal data, so none is kept
+        // unless you list it. The account of a failed login is recorded by its
+        // id either way, when there is one.
+        'identifiers' => [],
     ],
 
     /*

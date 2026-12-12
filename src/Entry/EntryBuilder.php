@@ -60,7 +60,8 @@ final class EntryBuilder
      * This may be:
      *  - An Eloquent model
      *  - A domain object
-     *  - A string identifier
+     *  - A Reference, used as it is
+     *  - The string 'system'
      */
     protected mixed $actor = null;
 
@@ -376,7 +377,7 @@ final class EntryBuilder
         $this->validate();
 
         $actor = $this->resolveActor();
-        $subject = $this->resolver->resolve($this->subject);
+        $subject = $this->resolveReference($this->subject);
 
         if (! $this->correlationId) {
             $this->correlationId = $this->manager->currentCorrelation();
@@ -410,7 +411,12 @@ final class EntryBuilder
             return new Reference('system', 'system');
         }
 
-        return $this->resolver->resolve($this->actor);
+        return $this->resolveReference($this->actor);
+    }
+
+    protected function resolveReference(mixed $value): Reference
+    {
+        return $value instanceof Reference ? $value : $this->resolver->resolve($value);
     }
 
     /**
