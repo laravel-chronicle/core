@@ -7,6 +7,7 @@ namespace Chronicle\Doctor\Checks;
 use Chronicle\Contracts\DoctorCheck;
 use Chronicle\Doctor\DoctorResult;
 use Chronicle\Doctor\LedgerSchema;
+use Illuminate\Database\QueryException;
 use Throwable;
 
 /**
@@ -32,8 +33,11 @@ final readonly class DatabaseCheck implements DoctorCheck
         try {
             $missing = $this->schema->missing();
         } catch (Throwable $e) {
+            // The message of a QueryException ends with the whole query.
+            $reason = $e instanceof QueryException ? $e->getPrevious() ?? $e : $e;
+
             return [DoctorResult::failure(
-                "The database can't be read: ".$e->getMessage(),
+                "The database can't be read: ".$reason->getMessage(),
                 'Check CHRONICLE_DB_CONNECTION and that connection in config/database.php.',
             )];
         }

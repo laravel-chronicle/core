@@ -67,7 +67,7 @@ it('reports a database it cannot read', function () {
     ]);
 
     expect(doctorResults('Database'))->toHaveCount(1)
-        ->and(doctorResults('Database')[0])->toStartWith("failure: The database can't be read: ")
+        ->and(doctorResults('Database')[0])->toStartWith("failure: The database can't be read: ")->not->toContain('select')
         ->and(doctorFixes('Database'))->toBe(['Check CHRONICLE_DB_CONNECTION and that connection in config/database.php.'])
         ->and(app(LedgerSchema::class)->isComplete())->toBeFalse();
 });
