@@ -36,6 +36,8 @@ breaking changes between any two versions - see upgrade notes per version.
 
 ### Fixed
 
+- `CHRONICLE_UI_ENABLED=1`, `=0` or an empty value stopped the application from booting with `must be a boolean, string given`. `1`, `0`, `on`, `off`, `yes`, `no` and empty (off) now work, for `CHRONICLE_AUTH_EVENTS` too (#313).
+- The default reference resolver accepts an `Authenticatable` that is not a model and has no public `id`, as a custom user provider can return. It is recorded by its class and `getAuthIdentifier()`. It was refused with `Unable to resolve Chronicle reference` (#313).
 - With encryption on, entries written at the same time about a subject without a key yet failed with a unique constraint violation, all but one. They now share the key that was created first.
 - With `RequestContextResolver` on, a client that sent a byte that is not valid UTF-8 in its `User-Agent` or `X-Request-ID` header, or in the path, made every entry of that request fail with `Malformed UTF-8 characters`. So did a `User-Agent` longer than 512 bytes when the cut fell inside a character. Such bytes are now replaced with `?`.
 - Ledger verification reads 1,000 entries at a time in sequence order to keep memory use bounded. Full verification pins the chain head at the start. Entries appended during the run wait for the next verification, and a tip removed before it is read fails verification with `segment_discontinuous`. Fixes #288.

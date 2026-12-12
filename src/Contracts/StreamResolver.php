@@ -12,7 +12,8 @@ namespace Chronicle\Contracts;
  * resolved from the container and called once per recorded entry, in the
  * context of the code that records it - for the queued driver that is when
  * the entry is dispatched, not when the job runs - so it may read the
- * current request, authenticated user or tenant.
+ * current request, authenticated user or tenant. Nobody is signed in when a
+ * failed login or a lockout is recorded, so allow for a missing user.
  */
 interface StreamResolver
 {

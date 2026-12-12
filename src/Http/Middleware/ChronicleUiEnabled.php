@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Chronicle\Http\Middleware;
 
+use Chronicle\Support\ConfigFlag;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Config;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -16,7 +16,7 @@ final class ChronicleUiEnabled
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if (! Config::boolean('chronicle.ui.enabled', false)) {
+        if (! ConfigFlag::enabled('chronicle.ui.enabled')) {
             abort(404);
         }
 

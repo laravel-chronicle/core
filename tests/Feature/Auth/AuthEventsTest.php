@@ -6,12 +6,16 @@ use Chronicle\Auth\AuthEventRecorder;
 use Chronicle\Entry\Entry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Support\Reference;
+use Chronicle\Tests\Fakes\AccountWithoutId;
 use Chronicle\Tests\Fakes\FakeUser;
+use Illuminate\Auth\Events\Failed;
+use Illuminate\Auth\Events\Lockout;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Auth\Events\Verified;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 beforeEach(function () {
@@ -156,8 +160,43 @@ it('refuses a secret as an identifier', function (mixed $field, string $shown) {
     ['Password', 'Password'],
     ['api_token', 'api_token'],
     ['client_secret', 'client_secret'],
+    ['passwd', 'passwd'],
+    ['passcode', 'passcode'],
+    ['passphrase', 'passphrase'],
+    ['user_pwd', 'user_pwd'],
+    ['user_pass', 'user_pass'],
+    ['pin', 'pin'],
+    ['PIN', 'PIN'],
+    ['pin_code', 'pin_code'],
+    ['userPin', 'userPin'],
+    ['otp', 'otp'],
+    ['otp-code', 'otp-code'],
+    ['otp1', 'otp1'],
     [42, 'int'],
 ]);
+
+it('accepts an identifier that only looks like a secret', function (string $field) {
+    recordAuthEvents(['identifiers' => [$field]]);
+
+    event(new Lockout(Request::create('/login', 'POST', [$field => 'typed'])));
+
+    expect(Entry::query()->sole()->metadata['identifiers'])->toBe([$field => 'typed']);
+})->with(['shipping_id', 'spinCode', 'passport_number', 'hotpoint_id']);
+
+it('records an account without an id property by its auth identifier', function () {
+    recordAuthEvents();
+    $account = new AccountWithoutId('ldap-7');
+
+    event(new Login('web', $account, false));
+    event(new Failed('web', $account, ['password' => 'wrong-pw']));
+
+    [$login, $failed] = Entry::query()->orderBy('sequence')->get()->all();
+
+    expect([$login->actor_type, $login->actor_id, $login->subject_type, $login->subject_id])
+        ->toBe([AccountWithoutId::class, 'ldap-7', AccountWithoutId::class, 'ldap-7'])
+        ->and([$failed->actor_id, $failed->subject_type, $failed->subject_id])
+        ->toBe(['guest', AccountWithoutId::class, 'ldap-7']);
+});
 
 it('takes a reference as the actor and the subject', function () {
     Chronicle::record()->actor(new Reference('cli', 'worker'))->action('job.ran')->subject(new Reference('job', '7'))->commit();

@@ -55,7 +55,14 @@ final class AuthEventRecorder
     /**
      * A login field with one of these in its name is never recorded.
      */
-    protected const SECRETS = ['password', 'secret', 'token'];
+    protected const SECRETS = ['password', 'passwd', 'passcode', 'passphrase', 'pwd', 'secret', 'token'];
+
+    /**
+     * Nor is one with one of these as a word of its own in its name, as in
+     * `pin_code` or `userPin`. They are also part of harmless names, such as
+     * `shipping_id`.
+     */
+    protected const SECRET_WORDS = ['pass', 'pin', 'otp'];
 
     protected const IDENTIFIER_MAX_LENGTH = 255;
 
@@ -274,7 +281,7 @@ final class AuthEventRecorder
         $fields = [];
 
         foreach (Config::array('chronicle.auth_events.identifiers', []) as $field) {
-            if (! is_string($field) || Str::contains($field, self::SECRETS, ignoreCase: true)) {
+            if (! is_string($field) || $this->isSecret($field)) {
                 throw new InvalidArgumentException(sprintf(
                     'Chronicle does not record the login field [%s] listed in chronicle.auth_events.identifiers. List fields that identify an account, such as email or username.',
                     is_string($field) ? $field : get_debug_type($field),
@@ -285,5 +292,13 @@ final class AuthEventRecorder
         }
 
         return $fields;
+    }
+
+    protected function isSecret(string $field): bool
+    {
+        $words = preg_split('/[^a-z]+/', strtolower((string) preg_replace('/(?<=[a-z])(?=[A-Z])/', '_', $field)));
+
+        return Str::contains($field, self::SECRETS, ignoreCase: true)
+            || array_intersect($words ?: [], self::SECRET_WORDS) !== [];
     }
 }

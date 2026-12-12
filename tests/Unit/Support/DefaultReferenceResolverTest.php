@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Chronicle\Support\DefaultReferenceResolver;
 use Chronicle\Support\Reference;
+use Chronicle\Tests\Fakes\AccountWithoutId;
+use Illuminate\Auth\GenericUser;
 use Illuminate\Database\Eloquent\Model;
 
 it('resolves eloquent models', function () {
@@ -55,3 +57,24 @@ it('throws a clear InvalidArgumentException when resolving an unsaved Eloquent m
     expect(fn () => (new DefaultReferenceResolver)->resolve($unsaved))
         ->toThrow(InvalidArgumentException::class, 'no primary key');
 });
+
+it('resolves an authenticatable without an id property by its auth identifier', function (int|string $id, string $expected) {
+    $account = new AccountWithoutId($id);
+
+    $ref = (new DefaultReferenceResolver)->resolve($account);
+
+    expect([$ref->type, $ref->id])->toBe([AccountWithoutId::class, $expected]);
+})->with([
+    'string' => ['ldap-7', 'ldap-7'],
+    'integer' => [7, '7'],
+    'zero' => [0, '0'],
+]);
+
+it('prefers the id property of an authenticatable', function () {
+    expect((new DefaultReferenceResolver)->resolve(new GenericUser(['id' => 9]))->id)->toBe('9');
+});
+
+it('refuses an authenticatable whose identifier cannot be stored', function (mixed $id) {
+    expect(fn () => (new DefaultReferenceResolver)->resolve(new AccountWithoutId($id)))
+        ->toThrow(InvalidArgumentException::class, 'Unable to resolve Chronicle reference.');
+})->with(['none' => null, 'empty' => '', 'an array' => [[1]]]);
