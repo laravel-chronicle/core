@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Reports;
 
 use Carbon\CarbonInterface;
+use Chronicle\Entry\Entry;
 use Chronicle\Exceptions\UnknownSigningKeyException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
@@ -198,19 +199,22 @@ class ComplianceReport
             $query->where('created_at', '<=', $to);
         }
 
-        $entryCount = (clone $query)->count();
-        /** @var string|null $chainHead */
-        $chainHead = (clone $query)->orderByDesc('id')->value('chain_hash');
-
-        /** @var object{first_id: string|null, last_id: string|null}|null $bounds */
+        // The chain is in the order of the sequence, not of the ids: an entry
+        // that was queued first can be stored after a later one.
+        /** @var object{entry_count: int|string, first_sequence: int|string|null, last_sequence: int|string|null} $bounds */
         $bounds = (clone $query)
-            ->selectRaw('MIN(id) as first_id, MAX(id) as last_id')
+            ->toBase()
+            ->selectRaw('COUNT(*) as entry_count, MIN(sequence) as first_sequence, MAX(sequence) as last_sequence')
             ->first();
 
-        $firstEntryId = $bounds?->first_id;
-        $lastEntryId = $bounds?->last_id;
+        $at = fn (int|string|null $sequence): ?Entry => $sequence === null
+            ? null
+            : Chronicle::newEntryQuery()->where('stream', $stream)->where('sequence', $sequence)->first(['id', 'chain_hash']);
 
-        return [$entryCount, $chainHead, $firstEntryId, $lastEntryId];
+        $first = $at($bounds->first_sequence);
+        $last = $at($bounds->last_sequence);
+
+        return [(int) $bounds->entry_count, $last?->chain_hash, $first?->id, $last?->id];
     }
 
     /**

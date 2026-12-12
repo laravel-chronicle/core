@@ -42,6 +42,7 @@ breaking changes between any two versions - see upgrade notes per version.
 
 ### Fixed
 
+- `chronicle:report` took the chain head and the first and last entry by entry id. When entries were stored in another order than they were recorded, as the `queued` driver can do, the report showed the hash of an entry that was not the last one, and another chain head than an export of the same ledger. They now follow the chain. Reports made before stay valid: the signature covers the values they show (#319).
 - `CHRONICLE_UI_ENABLED=1`, `=0` or an empty value stopped the application from booting with `must be a boolean, string given`. `1`, `0`, `on`, `off`, `yes`, `no` and empty (off) now work, for `CHRONICLE_AUTH_EVENTS` too (#313).
 - The default reference resolver accepts an `Authenticatable` that is not a model and has no public `id`, as a custom user provider can return. It is recorded by its class and `getAuthIdentifier()`. It was refused with `Unable to resolve Chronicle reference` (#313).
 - With encryption on, entries written at the same time about a subject without a key yet failed with a unique constraint violation, all but one. They now share the key that was created first.
