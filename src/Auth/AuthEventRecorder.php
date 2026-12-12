@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Chronicle\Auth;
 
+use Chronicle\Contracts\ReferenceResolver;
+use Chronicle\Encryption\SubjectKeyManager;
+use Chronicle\Exceptions\AuthEventNotRecordedException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Support\Reference;
 use Illuminate\Auth\Events\Failed;
@@ -13,6 +16,7 @@ use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Auth\Events\Verified;
+use Illuminate\Database\Connection;
 use Illuminate\Database\DetectsConcurrencyErrors;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
@@ -89,18 +93,20 @@ final class AuthEventRecorder
      * request goes on: signing in must not depend on the ledger. Throwing would
      * not keep anyone out either, as the session is written before Login fires.
      *
-     * @throws Throwable when a deadlock undid a transaction of the application
+     * @throws Throwable when the error undid a transaction of the application
      */
     public function record(Login|Logout|Failed|Lockout|PasswordReset|Registered|Verified $event): void
     {
+        $levels = $this->transactionLevels();
+
         try {
             $this->write($event);
         } catch (Throwable $e) {
-            if ($this->undidOpenTransaction($e)) {
+            if ($this->undidOpenTransaction($e, $levels)) {
                 throw $e;
             }
 
-            report($e);
+            report(AuthEventNotRecordedException::for(self::ACTIONS[$event::class], $e));
         }
     }
 
@@ -116,22 +122,47 @@ final class AuthEventRecorder
             return;
         }
 
+        $subject = $account === null ? $this->guest() : app(ReferenceResolver::class)->resolve($account);
+
         Chronicle::record()
             ->actor($this->actor($event))
             ->action(self::ACTIONS[$event::class])
-            ->subject($account ?? $this->guest())
-            ->metadata($this->metadata($event))
+            ->subject($subject)
+            ->metadata($this->metadata($event, $subject))
             ->commit();
     }
 
     /**
-     * Whether the error made the database roll back a transaction that is still
-     * open here, so one of the application. Its work is gone, and going on would
-     * let it commit the rest as if nothing was lost. A transaction on another
-     * connection, as with a dedicated audit database, is not affected.
+     * How deep in transactions each connection is.
+     *
+     * @return array<string, int>
      */
-    protected function undidOpenTransaction(Throwable $e): bool
+    protected function transactionLevels(): array
     {
+        return array_map(fn (Connection $connection): int => $connection->transactionLevel(), DB::getConnections());
+    }
+
+    /**
+     * Whether the error undid a transaction of the application. Its work is
+     * gone, and going on would let it commit the rest as if nothing was lost.
+     *
+     * Either the transaction is no longer open, as when the server dropped the
+     * connection, or a deadlock made the database roll back all of it while
+     * Laravel still counts it as open. A transaction on another connection, as
+     * with a dedicated audit database, is not affected.
+     *
+     * @param  array<string, int>  $levels  the transaction levels before the write
+     */
+    protected function undidOpenTransaction(Throwable $e, array $levels): bool
+    {
+        $now = $this->transactionLevels();
+
+        foreach ($levels as $name => $level) {
+            if (($now[$name] ?? 0) < $level) {
+                return true;
+            }
+        }
+
         if (! $this->causedByConcurrencyError($e)) {
             return false;
         }
@@ -184,16 +215,16 @@ final class AuthEventRecorder
     /**
      * @return array<string, mixed>
      */
-    protected function metadata(Login|Logout|Failed|Lockout|PasswordReset|Registered|Verified $event): array
+    protected function metadata(Login|Logout|Failed|Lockout|PasswordReset|Registered|Verified $event, Reference $subject): array
     {
         return match (true) {
             $event instanceof Login => ['guard' => $event->guard, 'remember' => (bool) $event->remember],
             $event instanceof Logout => ['guard' => $event->guard],
             $event instanceof Failed => [
                 'guard' => $event->guard,
-                ...$this->typed(fn (string $field): mixed => $event->credentials[$field] ?? null),
+                ...$this->typed($subject, fn (string $field): mixed => $event->credentials[$field] ?? null),
             ],
-            $event instanceof Lockout => $this->typed(fn (string $field): mixed => $event->request->input($field)),
+            $event instanceof Lockout => $this->typed($subject, fn (string $field): mixed => $event->request->input($field)),
             default => [],
         };
     }
@@ -204,10 +235,13 @@ final class AuthEventRecorder
      * are not valid UTF-8 are replaced: they cannot be written to the ledger,
      * and would keep the attempt out of it.
      *
+     * Nothing is kept about a subject whose encryption key was erased: the
+     * entry is written in clear text, and stays that way.
+     *
      * @param  callable(string): mixed  $read
      * @return array{identifiers?: non-empty-array<string, string>}
      */
-    protected function typed(callable $read): array
+    protected function typed(Reference $subject, callable $read): array
     {
         $identifiers = [];
 
@@ -219,7 +253,13 @@ final class AuthEventRecorder
             }
         }
 
-        return $identifiers === [] ? [] : ['identifiers' => $identifiers];
+        return $identifiers === [] || $this->keyErased($subject) ? [] : ['identifiers' => $identifiers];
+    }
+
+    protected function keyErased(Reference $subject): bool
+    {
+        return Config::boolean('chronicle.encryption.enabled', false)
+            && app(SubjectKeyManager::class)->stateFor($subject->type, $subject->id)->erased;
     }
 
     /**

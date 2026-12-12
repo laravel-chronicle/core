@@ -153,3 +153,25 @@ it('writes entries that verify with encryption on', function () {
 
     $this->artisan('chronicle:verify')->assertSuccessful();
 });
+
+it('leaves the identifiers out when the key of the subject was erased', function (string $email, string $type, string $id) {
+    config([
+        'chronicle.encryption.enabled' => true,
+        'chronicle.encryption.kek.key' => base64_encode(str_repeat('k', 32)),
+    ]);
+    recordAuthEvents(['identifiers' => ['email']]);
+
+    // Nothing encrypts entries about an erased subject anymore.
+    Chronicle::eraseSubject($type, $id);
+
+    refuseLogin('failed', ['email' => $email, 'password' => 'wrong-pw']);
+
+    $entry = Entry::query()->where('action', 'auth.failed')->sole();
+    $row = json_encode(DB::table('chronicle_entries')->where('id', $entry->id)->sole(), JSON_THROW_ON_ERROR);
+
+    expect($entry->metadata)->toBe(['guard' => 'web'])
+        ->and($row)->not->toContain($email);
+})->with([
+    'the guest' => ['nobody@example.com', 'guest', 'guest'],
+    'an account' => ['a@example.com', FakeUser::class, '1'],
+]);

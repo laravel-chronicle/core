@@ -6,6 +6,7 @@ use Chronicle\Contracts\EntryExtension;
 use Chronicle\Entry\Entry;
 use Chronicle\Entry\PendingEntry;
 use Chronicle\Events\EntryRejected;
+use Chronicle\Exceptions\AuthEventNotRecordedException;
 use Chronicle\Exceptions\UnauthenticatedActorException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Jobs\PersistChronicleEntryJob;
@@ -13,6 +14,7 @@ use Chronicle\Pipeline\ExtensionStage;
 use Chronicle\Policy\OnlyAuthenticatedUsersPolicy;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Database\DeadlockException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -76,7 +78,8 @@ it('signs in when the entry cannot be written', function () {
     $this->get('/who')->assertSee('1');
 
     Exceptions::assertReportedCount(1);
-    Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'ledger down');
+    Exceptions::assertReported(fn (AuthEventNotRecordedException $e) => str_contains($e->getMessage(), 'auth.login')
+        && $e->getPrevious()?->getMessage() === 'ledger down');
     expect(Entry::query()->count())->toBe(0);
 });
 
@@ -114,7 +117,7 @@ it('answers a wrong password as usual when a policy refuses guests', function ()
     $this->get('/in?p=wrong-pw')->assertOk()->assertSee('bad credentials');
 
     Event::assertDispatchedTimes(EntryRejected::class, 1);
-    Exceptions::assertReported(UnauthenticatedActorException::class);
+    Exceptions::assertReported(fn (AuthEventNotRecordedException $e) => $e->getPrevious() instanceof UnauthenticatedActorException);
 });
 
 it('passes on a deadlock that undid the transaction of the application', function () {
@@ -124,6 +127,31 @@ it('passes on a deadlock that undid the transaction of the application', functio
     // The database has rolled back all of the transaction, not only the entry.
     // Going on would commit the rest of it as if nothing was lost.
     expect(fn () => DB::transaction(fn () => event(new Registered($this->a))))->toThrow(DeadlockException::class);
+
+    Exceptions::assertReportedCount(0);
+});
+
+it('passes on an error that ended the transaction of the application', function () {
+    // What Laravel does when the server drops the connection: the savepoint
+    // cannot be rolled back, and no transaction is open anymore.
+    Chronicle::extendEntry(new class implements EntryExtension
+    {
+        public function stage(): ExtensionStage
+        {
+            return ExtensionStage::VALIDATE;
+        }
+
+        public function process(PendingEntry $entry): PendingEntry
+        {
+            DB::connection()->setPdo(DB::connection()->getPdo());
+
+            throw new RuntimeException('server has gone away');
+        }
+    });
+    recordAuthEvents();
+
+    expect(fn () => DB::transaction(fn () => event(new Registered($this->a))))
+        ->toThrow(RuntimeException::class, 'server has gone away');
 
     Exceptions::assertReportedCount(0);
 });
@@ -147,4 +175,15 @@ it('records through the queued driver', function () {
 
     Queue::assertPushed(PersistChronicleEntryJob::class, 1);
     Exceptions::assertReportedCount(0);
+});
+
+it('reports an error that Laravel does not report by itself', function () {
+    // As from a stream resolver that looks up the tenant with firstOrFail().
+    breakLedger(new ModelNotFoundException('no tenant'));
+    recordAuthEvents();
+
+    $this->get('/in?p=wrong-pw')->assertOk();
+
+    Exceptions::assertReported(fn (AuthEventNotRecordedException $e) => str_contains($e->getMessage(), 'auth.failed')
+        && $e->getPrevious() instanceof ModelNotFoundException);
 });
