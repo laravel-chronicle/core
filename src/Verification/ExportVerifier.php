@@ -16,9 +16,14 @@ use JsonException;
 
 /**
  * Verifies Chronicle export datasets.
+ *
+ * Every verification fires ExportVerificationPassed or
+ * ExportVerificationFailed, unless the verifier comes from withoutEvents().
  */
 readonly class ExportVerifier
 {
+    use FiresVerificationEvents;
+
     public function __construct(
         protected KeyRing $keyRing,
         protected CanonicalPayloadSerializer $serializer,
@@ -32,6 +37,18 @@ readonly class ExportVerifier
      * @throws JsonException
      */
     public function verify(string $path): ExportVerificationResult
+    {
+        $result = $this->inspect($path);
+
+        $this->fire(VerificationEvents::forExport($result, $path));
+
+        return $result;
+    }
+
+    /**
+     * @throws JsonException
+     */
+    protected function inspect(string $path): ExportVerificationResult
     {
         $entriesPath = $path.'/'.ExportFormat::ENTRIES;
         $manifestPath = $path.'/'.ExportFormat::MANIFEST;

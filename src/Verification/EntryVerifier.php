@@ -12,10 +12,13 @@ use JsonException;
 
 /**
  * Verifies a single entry's payload hash and chain link to its predecessor.
+ *
+ * Fires VerificationPassed or VerificationFailed, unless the verifier comes
+ * from withoutEvents().
  */
 final class EntryVerifier
 {
-    use ComparesEntryColumns;
+    use ComparesEntryColumns, FiresVerificationEvents;
 
     public function __construct(
         protected readonly CanonicalPayloadSerializer $serializer,
@@ -28,6 +31,18 @@ final class EntryVerifier
      * @throws JsonException
      */
     public function verify(string $id): EntryVerificationResult
+    {
+        $result = $this->check($id);
+
+        $this->fire(VerificationEvents::forEntry($result));
+
+        return $result;
+    }
+
+    /**
+     * @throws JsonException
+     */
+    protected function check(string $id): EntryVerificationResult
     {
         $entry = Chronicle::newEntryQuery()->find($id);
 
