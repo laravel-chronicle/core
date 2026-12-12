@@ -6,6 +6,7 @@ use Chronicle\Auth\AuthEventRecorder;
 use Chronicle\Entry\Entry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Support\Reference;
+use Chronicle\Tests\Fakes\AccountWithoutId;
 use Chronicle\Tests\Fakes\FakeUser;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Lockout;
@@ -184,7 +185,7 @@ it('accepts an identifier that only looks like a secret', function (string $fiel
 
 it('records an account without an id property by its auth identifier', function () {
     recordAuthEvents();
-    $account = accountWithoutId('ldap-7');
+    $account = new AccountWithoutId('ldap-7');
 
     event(new Login('web', $account, false));
     event(new Failed('web', $account, ['password' => 'wrong-pw']));
@@ -192,9 +193,9 @@ it('records an account without an id property by its auth identifier', function 
     [$login, $failed] = Entry::query()->orderBy('sequence')->get()->all();
 
     expect([$login->actor_type, $login->actor_id, $login->subject_type, $login->subject_id])
-        ->toBe([$account::class, 'ldap-7', $account::class, 'ldap-7'])
+        ->toBe([AccountWithoutId::class, 'ldap-7', AccountWithoutId::class, 'ldap-7'])
         ->and([$failed->actor_id, $failed->subject_type, $failed->subject_id])
-        ->toBe(['guest', $account::class, 'ldap-7']);
+        ->toBe(['guest', AccountWithoutId::class, 'ldap-7']);
 });
 
 it('takes a reference as the actor and the subject', function () {

@@ -12,7 +12,6 @@ use Chronicle\Tests\Fakes\FakeUser;
 use Chronicle\Tests\Fakes\InMemoryUserProvider;
 use Chronicle\Tests\Feature\UI\UiTestCase;
 use Chronicle\Tests\TestCase;
-use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -200,50 +199,6 @@ function authUsers(): array
     Auth::provider('memory', fn () => new InMemoryUserProvider($users));
 
     return $users;
-}
-
-/**
- * An account that is not a model and has no public `id`, as a custom user
- * provider can return.
- */
-function accountWithoutId(mixed $identifier): Authenticatable
-{
-    return new class($identifier) implements Authenticatable
-    {
-        public function __construct(private mixed $identifier) {}
-
-        public function getAuthIdentifierName(): string
-        {
-            return 'uid';
-        }
-
-        public function getAuthIdentifier(): mixed
-        {
-            return $this->identifier;
-        }
-
-        public function getAuthPasswordName(): string
-        {
-            return 'password';
-        }
-
-        public function getAuthPassword(): string
-        {
-            return '';
-        }
-
-        public function getRememberToken(): string
-        {
-            return '';
-        }
-
-        public function setRememberToken($value): void {}
-
-        public function getRememberTokenName(): string
-        {
-            return '';
-        }
-    };
 }
 
 /**
