@@ -2,10 +2,13 @@
 
 declare(strict_types=1);
 
+use Chronicle\Exports\ExportManager;
+use Chronicle\Jobs\PersistChronicleEntryJob;
 use Chronicle\Reports\ComplianceReportResult;
 use Chronicle\Tests\Fakes\ComplianceReportWithOwnData;
 use Chronicle\Tests\Fakes\PreciseComplianceReport;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Queue;
 
 it('constructs a ComplianceReportResult and exposes its properties', function () {
     $result = new ComplianceReportResult(
@@ -234,4 +237,60 @@ it('gives the dates it was called with to a class that renders its own page', fu
     );
 
     expect($result->html)->toContain('<p>10:11:12.345 UTC, from Europe/Athens</p>');
+});
+
+/**
+ * Record entries with the queued driver and run their jobs newest first, so
+ * the order of the chain is the reverse of the order of the ids.
+ */
+function storeInReverse(string $stream, int $count): void
+{
+    config(['chronicle.driver' => 'queued']);
+    app()->forgetInstance('chronicle');
+    Chronicle::clearResolvedInstances();
+    Queue::fake();
+
+    foreach (range(1, $count) as $i) {
+        test()->travel(1)->minutes();
+        recordInStream($stream, "reverse.$i");
+    }
+
+    Queue::pushed(PersistChronicleEntryJob::class)->reverse()
+        ->each(fn (PersistChronicleEntryJob $job) => app()->call([$job, 'handle']));
+}
+
+it('takes the chain head and the first and last entry in the order of the chain', function (string $stream) {
+    storeInReverse($stream, 3);
+    $entries = Chronicle::newEntryQuery()->where('stream', $stream)->orderBy('sequence')->get();
+
+    expect($entries)->toHaveCount(3)
+        ->and($entries->first()->id)->toBeGreaterThan($entries->last()->id);
+
+    $result = app(ComplianceReport::class)->generate(storage_path('chronicle-report-'.Str::uuid().'.html'), stream: $stream);
+    $signedData = json_decode((string) reportSignedData($result->html), true);
+    $export = app(ExportManager::class)->export(storage_path('chronicle-export-'.Str::uuid()), $stream);
+
+    expect($signedData['first_entry_id'])->toBe($entries->first()->id)
+        ->and($signedData['last_entry_id'])->toBe($entries->last()->id)
+        ->and($signedData['chain_head'])->toBe($entries->last()->chain_hash)
+        ->and($result->chainHead)->toBe($entries->last()->chain_hash)
+        ->and($result->chainHead)->toBe($export->chainHead);
+})->with(['default', 'tenant:1']);
+
+it('takes them from the period only', function () {
+    storeInReverse('default', 4);
+    [$fourth, $third, $second, $first] = Chronicle::newEntryQuery()->orderBy('sequence')->get()->all();
+
+    $result = app(ComplianceReport::class)->generate(
+        storage_path('chronicle-report-'.Str::uuid().'.html'),
+        from: $second->created_at,
+        to: $third->created_at,
+    );
+    $signedData = json_decode((string) reportSignedData($result->html), true);
+
+    expect($result->entryCount)->toBe(2)
+        ->and($signedData['first_entry_id'])->toBe($third->id)
+        ->and($signedData['last_entry_id'])->toBe($second->id)
+        ->and($result->chainHead)->toBe($second->chain_hash)
+        ->and([$fourth->action, $first->action])->toBe(['reverse.4', 'reverse.1']);
 });
