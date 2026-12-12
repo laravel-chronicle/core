@@ -82,6 +82,14 @@ php artisan chronicle:install
 
 `chronicle:install` publishes the config file and migrations and offers to run them. See the [Installation guide](https://laravel-chronicle.dev/docs/installation) for signing-key setup and the recommended production configuration.
 
+Then check the setup, also in your deploy script:
+
+```bash
+php artisan chronicle:doctor
+```
+
+It checks the tables, signing keys, checkpoints, last verification, anchoring and encryption, and says how to fix what is wrong. It exits with an error when something is broken, with `--strict` on a warning too. It writes nothing. Packages can [add checks of their own](https://laravel-chronicle.dev/docs/doctor#write-your-own-check).
+
 ---
 
 ## Recording an entry

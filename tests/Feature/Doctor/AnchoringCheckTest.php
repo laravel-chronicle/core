@@ -26,7 +26,7 @@ function useAnchorProviders(array $providers): void
 }
 
 /** A checkpoint with an anchor in this status, or none. */
-function anchoredCheckpoint(?string $status = 'anchored', string $stream = 'default'): Checkpoint
+function doctorAnchoredCheckpoint(?string $status = 'anchored', string $stream = 'default'): Checkpoint
 {
     recordInStream($stream);
     $checkpoint = app(CheckpointCreator::class)->create($stream);
@@ -45,7 +45,7 @@ it('is off when anchoring is off', function () {
 });
 
 it('passes when the latest anchor is stored', function () {
-    anchoredCheckpoint();
+    doctorAnchoredCheckpoint();
 
     expect(doctorResults('Anchoring'))->toBe(['ok: null is loaded, and its latest anchor is stored']);
 });
@@ -71,9 +71,9 @@ it('checks every provider when one cannot be loaded', function () {
 });
 
 it('reports that the latest anchor failed', function () {
-    anchoredCheckpoint('failed');
+    doctorAnchoredCheckpoint('failed');
     $this->travel(1)->minutes();
-    anchoredCheckpoint('failed');
+    doctorAnchoredCheckpoint('failed');
 
     expect(doctorResults('Anchoring'))->toBe(['failure: The latest anchor of null failed'])
         ->and(doctorFixes('Anchoring'))->toBe(['Run php artisan chronicle:anchor:retry. It prints the reason.']);
@@ -84,17 +84,17 @@ it('reports that the latest anchor failed', function () {
 });
 
 it('warns about older anchors that failed', function () {
-    anchoredCheckpoint('failed');
+    doctorAnchoredCheckpoint('failed');
     $this->travel(1)->minutes();
-    anchoredCheckpoint();
+    doctorAnchoredCheckpoint();
 
     expect(doctorResults('Anchoring'))->toBe(['warning: 1 older anchor of null failed'])
         ->and(doctorFixes('Anchoring'))->toBe(['Run php artisan chronicle:anchor:retry. It prints the reason.']);
 });
 
 it('warns about anchors that have been pending for over an hour', function () {
-    anchoredCheckpoint('pending');
-    anchoredCheckpoint('pending');
+    doctorAnchoredCheckpoint('pending');
+    doctorAnchoredCheckpoint('pending');
     $this->travel(60)->minutes();
 
     expect(doctorResults('Anchoring'))->toBe(['ok: null is loaded, and its latest anchor is pending']);
@@ -110,9 +110,9 @@ it('warns about anchors that have been pending for over an hour', function () {
 });
 
 it('warns when anchors are no longer made, until the fix it gives', function (string $stream, string $option) {
-    anchoredCheckpoint(stream: $stream);
+    doctorAnchoredCheckpoint(stream: $stream);
     $this->travel(1)->days();
-    anchoredCheckpoint(null, $stream);
+    doctorAnchoredCheckpoint(null, $stream);
     $this->travel(30)->minutes();
 
     expect(doctorResults('Anchoring')[0])->toStartWith('ok: ');
@@ -131,36 +131,36 @@ it('warns when anchors are no longer made, until the fix it gives', function (st
 })->with([['default', ''], ['tenant:1', ' --stream=tenant:1']]);
 
 it('notices it also when there is a new checkpoint every few minutes', function () {
-    anchoredCheckpoint();
+    doctorAnchoredCheckpoint();
 
     foreach (range(1, 8) as $ignored) {
         $this->travel(10)->minutes();
-        anchoredCheckpoint(null);
+        doctorAnchoredCheckpoint(null);
     }
 
     expect(doctorResults('Anchoring')[0])->toStartWith('warning: The newest checkpoint over an hour old');
 });
 
 it('does not miss anchors of checkpoints from before anchoring was on', function () {
-    anchoredCheckpoint(null);
+    doctorAnchoredCheckpoint(null);
     $this->travel(2)->hours();
 
     expect(doctorResults('Anchoring'))->toBe(['ok: null is loaded, nothing is anchored yet']);
 
-    anchoredCheckpoint();
+    doctorAnchoredCheckpoint();
 
     expect(doctorResults('Anchoring'))->toBe(['ok: null is loaded, and its latest anchor is stored']);
 });
 
 it('does not count the anchors of another provider', function () {
-    anchoredCheckpoint('failed');
+    doctorAnchoredCheckpoint('failed');
     CheckpointAnchor::query()->update(['provider' => 'removed']);
 
     expect(doctorResults('Anchoring'))->toBe(['ok: null is loaded, nothing is anchored yet']);
 });
 
 it('makes no anchor and verifies none', function () {
-    anchoredCheckpoint();
+    doctorAnchoredCheckpoint();
     CheckpointAnchor::query()->update(['provider' => 'untouched']);
     useAnchorProviders(['untouched' => ['provider' => UntouchedAnchor::class]]);
     UntouchedAnchor::$calls = 0;
