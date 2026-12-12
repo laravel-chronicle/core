@@ -8,6 +8,7 @@ use Chronicle\Contracts\DoctorCheck;
 use Chronicle\Doctor\Checks\AnchoringCheck;
 use Chronicle\Doctor\Checks\CheckpointsCheck;
 use Chronicle\Doctor\Checks\DatabaseCheck;
+use Chronicle\Doctor\Checks\EncryptionCheck;
 use Chronicle\Doctor\Checks\SigningCheck;
 use Chronicle\Doctor\Checks\VerificationCheck;
 use Illuminate\Contracts\Container\Container;
@@ -33,6 +34,7 @@ final readonly class Doctor
         'Checkpoints' => CheckpointsCheck::class,
         'Verification' => VerificationCheck::class,
         'Anchoring' => AnchoringCheck::class,
+        'Encryption' => EncryptionCheck::class,
     ];
 
     protected const OTHER = 'Other checks';
