@@ -262,15 +262,17 @@ final class IntegrityVerifier
 
         $lastEntryId = '';
 
+        $entries = Chronicle::newEntryQuery()
+            ->where('stream', $this->stream)
+            ->where('sequence', '>', $afterSequence);
+        if ($throughSequence === null) {
+            $head = (clone $entries)->orderByDesc('sequence')->first(['sequence', 'chain_hash']);
+            $throughSequence = $head->sequence ?? $afterSequence;
+            $expectedEndingChain = $head?->chain_hash;
+        }
+
         /** @var Entry $entry */
-        foreach (
-            Chronicle::newEntryQuery()
-                ->where('stream', $this->stream)
-                ->where('sequence', '>', $afterSequence)
-                ->when($throughSequence !== null, fn ($q) => $q->where('sequence', '<=', $throughSequence))
-                ->orderBy('sequence')
-                ->cursor() as $entry
-        ) {
+        foreach ($entries->where('sequence', '<=', $throughSequence)->lazyById(1000, 'sequence') as $entry) {
             // Payload verification
             $canonical = $this->serializer->serialize($entry->payload);
             $payloadHash = hash('sha256', $canonical);
