@@ -190,3 +190,34 @@ it('preserves the fragment when it contains no sensitive parameters', function (
     expect($result)->toContain('section=overview')
         ->and($result)->toContain('tab=details');
 });
+
+it('replaces invalid UTF-8 from the client', function (string $header, string $key) {
+    app(Request::class)->headers->set($header, "ok\xff");
+
+    $context = makeHttpResolver()->resolve(makeRequestPending());
+
+    expect($context[$key])->toBe('ok?');
+})->with([
+    'user agent' => ['User-Agent', 'user_agent'],
+    'request id' => ['X-Request-ID', 'request_id'],
+]);
+
+it('does not cut the user agent inside a character', function () {
+    app(Request::class)->headers->set('User-Agent', str_repeat('a', 511).'é');
+
+    $context = makeHttpResolver()->resolve(makeRequestPending());
+
+    expect($context['user_agent'])->toBe(str_repeat('a', 511));
+});
+
+it('replaces invalid UTF-8 in the path', function () {
+    // Request::create() would encode it; a web server passes the path on as it came.
+    $request = Request::create('http://localhost/');
+    $request->server->set('REQUEST_URI', "/login/\xff");
+    app()->instance(Request::class, $request);
+
+    $context = makeHttpResolver()->resolve(makeRequestPending());
+
+    expect($context['url'])->toContain('/login/')
+        ->and(mb_check_encoding($context['url'], 'UTF-8'))->toBeTrue();
+});
