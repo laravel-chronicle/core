@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Chronicle\Verification;
 
+use Chronicle\Checkpoints\Checkpoint;
+use Chronicle\Events\AnchorVerificationFailed;
+use Chronicle\Events\AnchorVerificationPassed;
 use Chronicle\Events\ExportVerificationFailed;
 use Chronicle\Events\ExportVerificationPassed;
 use Chronicle\Events\VerificationFailed;
 use Chronicle\Events\VerificationPassed;
 use Chronicle\Streams\StreamName;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Event;
 use Throwable;
 use WeakMap;
@@ -136,5 +140,36 @@ final class VerificationEvents
             datasetHash: $result->datasetHash() ?? '',
             chainHead: $result->chainHead(),
         );
+    }
+
+    /**
+     * The event for the result of verifying the anchors of the checkpoints.
+     *
+     * @param  Collection<int, Checkpoint>  $checkpoints
+     */
+    public static function forAnchors(VerificationResult $result, Collection $checkpoints): AnchorVerificationPassed|AnchorVerificationFailed
+    {
+        if ($result->hasFailed()) {
+            $failure = $result->anchorFailure();
+
+            return new AnchorVerificationFailed(
+                failureCode: $result->failureType() ?? 'unknown',
+                failures: $failure === null ? [] : [$failure],
+            );
+        }
+
+        return new AnchorVerificationPassed(checked: $result->checked(), stream: self::commonStream($checkpoints));
+    }
+
+    /**
+     * The stream of the checkpoints, null when they are of several.
+     *
+     * @param  Collection<int, Checkpoint>  $checkpoints
+     */
+    public static function commonStream(Collection $checkpoints): ?string
+    {
+        $streams = $checkpoints->map(fn (Checkpoint $checkpoint): string => $checkpoint->stream ?? StreamName::DEFAULT)->unique();
+
+        return $streams->count() === 1 ? $streams->first() : null;
     }
 }

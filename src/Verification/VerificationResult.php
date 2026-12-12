@@ -34,6 +34,11 @@ final class VerificationResult
     protected ?int $failureSequence = null;
 
     /**
+     * The anchor an anchor verification failed at.
+     */
+    protected ?AnchorFailure $anchorFailure = null;
+
+    /**
      * Number of entries successfully verified.
      */
     protected int $checked = 0;
@@ -55,6 +60,15 @@ final class VerificationResult
         $this->failureType = $type;
         $this->entryId = $entryId;
         $this->failureSequence = $sequence;
+    }
+
+    /**
+     * Mark an anchor verification as failed, at the checkpoint of the anchor.
+     */
+    public function failAnchor(AnchorFailure $failure): void
+    {
+        $this->fail(VerificationFailure::AnchorInvalid->value, $failure->checkpointId);
+        $this->anchorFailure = $failure;
     }
 
     /**
@@ -113,6 +127,14 @@ final class VerificationResult
     public function failureSequence(): ?int
     {
         return $this->failureSequence;
+    }
+
+    /**
+     * The anchor an anchor verification failed at, null otherwise.
+     */
+    public function anchorFailure(): ?AnchorFailure
+    {
+        return $this->anchorFailure;
     }
 
     /**
