@@ -221,3 +221,42 @@ it('replaces invalid UTF-8 in the path', function () {
     expect($context['url'])->toContain('/login/')
         ->and(mb_check_encoding($context['url'], 'UTF-8'))->toBeTrue();
 });
+
+function storedUrl(string $query, string $host = 'example.com'): string
+{
+    $request = Request::create('http://example.com/p?'.$query);
+    $request->headers->set('HOST', $host);
+    app()->instance(Request::class, $request);
+
+    return makeHttpResolver()->resolve(makeRequestPending())['url'];
+}
+
+it('redacts a sensitive query parameter however it is written', function (string $name) {
+    expect(storedUrl("page=2&$name=hunter2"))
+        ->not->toContain('hunter2')
+        ->toContain('=%5Bredacted%5D')
+        ->toContain('page=2');
+})->with([
+    'password', 'secret', 'token', 'api_token', 'key', 'access_token',
+    'api_key', 'password_confirmation', 'signature',
+    'other case' => 'Password',
+    'upper case' => 'API_TOKEN',
+    'camel case' => 'accessToken',
+    'dashes' => 'api-token',
+    'encoded letter' => 'pass%77ord',
+    'leading space' => '%20password',
+    'nested' => 'user[password]',
+    'nested, encoded' => 'user%5Bpassword%5D',
+    'deeply nested' => 'a[b][0][Token]',
+    'list' => 'password[]',
+    'below a sensitive name' => 'password[new]',
+]);
+
+it('redacts the query of a URL that PHP cannot parse', function () {
+    expect(storedUrl('page=2&password=hunter2', 'example.com:99999'))
+        ->toBe('http://example.com:99999/p?page=2&password=%5Bredacted%5D');
+});
+
+it('keeps a query without sensitive parameters', function (string $query) {
+    expect(storedUrl($query))->toBe("http://example.com/p?$query");
+})->with(['a%5B0%5D=1&a%5B1%5D=2&page=2', 'a=x%20y&b=1', 'keyboard=1&tokens=2', 'flag=', 'q=password', 'code=GR']);

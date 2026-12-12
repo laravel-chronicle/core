@@ -64,6 +64,7 @@ breaking changes between any two versions - see upgrade notes per version.
 
 - A non-default stream is bound to its name twice: its genesis is `SHA256("chronicle:stream:" + name)`, and its name is part of every entry's hashed payload and of every checkpoint and export signature. An entry, checkpoint or export of one stream cannot be presented as another's. The legacy bare-chain-hash checkpoint signature is accepted for the default stream only.
 - `chronicle:verify --anchors` with `--since-last-checkpoint`, `--from-checkpoint` or `--resume` could leave newer checkpoints out and pass without checking their anchors. It chose them by `entry_count`, which dropped after a prune and is not covered by the checkpoint's signature. Checkpoints are now taken in the order they were created, as `--checkpoints-only` does (GHSA-2c4h-p84v-gwx9).
+- `RequestContextResolver` now redacts sensitive query parameters in the stored URL however they are written. Nested names (`?user[password]=`), names in another case or style (`?Password=`, `?api-token=`) and everything in a URL that PHP cannot parse were stored as sent. `api_key`, `password_confirmation` and `signature` are now redacted too. Entries already written keep the value (GHSA-r9qw-wq95-5g5h).
 
 ---
 

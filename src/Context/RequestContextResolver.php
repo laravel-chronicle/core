@@ -14,7 +14,9 @@ use Illuminate\Support\Str;
 class RequestContextResolver extends AbstractContextResolver
 {
     /** @var string[] */
-    protected const SENSITIVE_PARAMS = ['password', 'secret', 'token', 'api_token', 'key', 'access_token'];
+    protected const SENSITIVE_PARAMS = [
+        'password', 'password_confirmation', 'secret', 'token', 'api_token', 'access_token', 'key', 'api_key', 'signature',
+    ];
 
     protected const USER_AGENT_MAX_LENGTH = 512;
 
@@ -75,66 +77,52 @@ class RequestContextResolver extends AbstractContextResolver
         return app()->runningInConsole();
     }
 
+    /**
+     * Replace the values of sensitive parameters in the query and the fragment.
+     *
+     * The rest stays as it is. The URL is not parsed as a whole: `parse_url()`
+     * gives up on some URLs, and nothing in those would be redacted.
+     */
     protected function sanitizeUrl(string $url): string
     {
-        $parsed = parse_url($url);
+        $fragment = explode('#', $url, 2);
+        $query = explode('?', $fragment[0], 2);
 
-        if (! is_array($parsed)) {
-            return $url;
-        }
+        return $query[0]
+            .(isset($query[1]) ? '?'.$this->redactParameters($query[1]) : '')
+            .(isset($fragment[1]) ? '#'.$this->redactParameters($fragment[1]) : '');
+    }
 
-        if (isset($parsed['query'])) {
-            parse_str($parsed['query'], $params);
+    protected function redactParameters(string $query): string
+    {
+        $parameters = array_map(function (string $parameter): string {
+            $pair = explode('=', $parameter, 2);
 
-            foreach (self::SENSITIVE_PARAMS as $sensitive) {
-                if (array_key_exists($sensitive, $params)) {
-                    $params[$sensitive] = '[redacted]';
-                }
-            }
+            return isset($pair[1]) && $this->isSensitive($pair[0])
+                ? $pair[0].'='.rawurlencode('[redacted]')
+                : $parameter;
+        }, explode('&', $query));
 
-            $parsed['query'] = http_build_query($params);
-        }
-
-        if (isset($parsed['fragment'])) {
-            parse_str($parsed['fragment'], $fragmentParams);
-
-            foreach (self::SENSITIVE_PARAMS as $sensitive) {
-                if (array_key_exists($sensitive, $fragmentParams)) {
-                    $fragmentParams[$sensitive] = '[redacted]';
-                }
-            }
-            $parsed['fragment'] = http_build_query($fragmentParams);
-        }
-
-        return $this->rebuildUrl($parsed);
+        return implode('&', $parameters);
     }
 
     /**
-     * @param  array<string, int|string>  $parts
+     * Whether a parameter name, or any part of a nested one such as
+     * `user[password]`, is on the list. Case and separators don't matter, so
+     * `API_TOKEN`, `api-token` and `apiToken` all count as `api_token`.
      */
-    protected function rebuildUrl(array $parts): string
+    protected function isSensitive(string $name): bool
     {
-        $url = '';
+        foreach (explode('[', urldecode($name)) as $part) {
+            $part = preg_replace('/[^a-z0-9]/', '', strtolower($part));
 
-        if (isset($parts['scheme'])) {
-            $url .= $parts['scheme'].'://';
-        }
-        if (isset($parts['host'])) {
-            $url .= $parts['host'];
-        }
-        if (isset($parts['port'])) {
-            $url .= ':'.$parts['port'];
-        }
-        if (isset($parts['path'])) {
-            $url .= $parts['path'];
-        }
-        if (isset($parts['query']) && $parts['query'] !== '') {
-            $url .= '?'.$parts['query'];
-        }
-        if (isset($parts['fragment'])) {
-            $url .= '#'.$parts['fragment'];
+            foreach (self::SENSITIVE_PARAMS as $sensitive) {
+                if ($part === str_replace('_', '', $sensitive)) {
+                    return true;
+                }
+            }
         }
 
-        return $url;
+        return false;
     }
 }
