@@ -772,6 +772,7 @@ Verification checks the dataset hash, digital signature, hash-chain integrity, a
 | `chronicle:show {id}`                       | Display a single entry by ULID                                                                        |
 | `chronicle:prune`                           | Prune entries by retention policy (`--older-than`, `--before`, `--dry-run`, `--force`, `--stream=`)  |
 | `chronicle:report {path}`                   | Generate a signed compliance report (`--from`, `--to`, `--stream=`)                                   |
+| `chronicle:verify-report {path}`            | Check that a compliance report is unchanged and signed by one of your keys                            |
 | `chronicle:checkpoints:backfill`            | Backfill head/count/link metadata on existing checkpoints (`--chunk`, `--dry-run`)                    |
 | `chronicle:anchor:retry`                    | Re-attempt outstanding checkpoint anchors (`--status=pending\|failed`)                                |
 | `chronicle:anchor:verify`                   | Verify stored checkpoint anchors against their providers (`--checkpoint=`)                            |

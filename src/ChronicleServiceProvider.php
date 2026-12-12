@@ -27,6 +27,7 @@ use Chronicle\Console\Commands\SubjectEraseCommand;
 use Chronicle\Console\Commands\SubjectKeysCommand;
 use Chronicle\Console\Commands\VerifyEntryCommand;
 use Chronicle\Console\Commands\VerifyExportCommand;
+use Chronicle\Console\Commands\VerifyReportCommand;
 use Chronicle\Context\QueueJobContext;
 use Chronicle\Contracts\EntryExtension;
 use Chronicle\Contracts\LedgerReader as LedgerReaderContract;
@@ -52,6 +53,7 @@ use Chronicle\Pipeline\HashPayload;
 use Chronicle\Pipeline\PersistEntry;
 use Chronicle\Pipeline\RunExtensions;
 use Chronicle\Reports\ComplianceReport;
+use Chronicle\Reports\ReportVerifier;
 use Chronicle\Signing\ConfigKeyRing;
 use Chronicle\Signing\KeyRing;
 use Chronicle\Signing\LegacySigningConfigAdapter;
@@ -116,6 +118,7 @@ final class ChronicleServiceProvider extends ServiceProvider
                 CreateCheckpointCommand::class,
                 ExportCommand::class,
                 VerifyExportCommand::class,
+                VerifyReportCommand::class,
                 InstallCommand::class,
                 ReportCommand::class,
                 StatsCommand::class,
@@ -278,6 +281,7 @@ final class ChronicleServiceProvider extends ServiceProvider
         $this->app->singleton(ExportVerifier::class);
         $this->app->singleton(ExportChainVerifier::class);
         $this->app->singleton(ComplianceReport::class);
+        $this->app->singleton(ReportVerifier::class);
 
         $this->app->singleton(ExportManager::class, function (Application $app) {
             return new ExportManager(

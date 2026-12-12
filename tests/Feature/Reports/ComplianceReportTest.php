@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Chronicle\Reports\ComplianceReportResult;
+use Chronicle\Tests\Fakes\ComplianceReportWithOwnData;
+use Chronicle\Tests\Fakes\PreciseComplianceReport;
 use Illuminate\Support\Carbon;
 
 it('constructs a ComplianceReportResult and exposes its properties', function () {
@@ -162,4 +164,74 @@ it('html report signed data matches the report hash for a date-ranged report', f
 
     expect($signedData)->toBeString()
         ->and(hash('sha256', (string) $signedData))->toBe($result->reportHash);
+});
+
+it('renders the page it generated from the signed data again', function (array $args) {
+    $this->useEloquentDriver();
+
+    if (! ($args['empty'] ?? false)) {
+        recordInStream('default');
+        recordInStream('tenant:1');
+    }
+
+    $result = app(ComplianceReport::class)->generate(storage_path('chronicle-report-'.Str::uuid().'.html'), ...$args['generate']);
+
+    $html = app(ComplianceReport::class)->render(
+        (string) reportSignedData($result->html),
+        $result->signature,
+        $result->algorithm,
+        $result->keyId,
+    );
+
+    expect($html)->toBe($result->html);
+})->with([
+    'whole ledger' => [['generate' => []]],
+    'empty ledger' => [['empty' => true, 'generate' => []]],
+    // Midnight here is the day before in UTC; the page shows the date that was asked for.
+    'period with an offset' => [['generate' => ['from' => Carbon::parse('2026-01-01T00:00:00+02:00'), 'to' => Carbon::parse('2099-12-31T00:00:00+02:00')]]],
+    'open period' => [['generate' => ['from' => Carbon::parse('2026-01-01')]]],
+    'stream' => [['generate' => ['stream' => 'tenant:1']]],
+]);
+
+it('renders the report of 1.17.0 as it was', function () {
+    $html = (string) file_get_contents(__DIR__.'/../../Fixtures/reports/1.17.0.html');
+
+    expect(app(ComplianceReport::class)->render(
+        (string) reportSignedData($html),
+        'ZZdsL3AxCDfTWTuxG1vY69hr1CHFwTWZWbru0j147T0ZkqkD9W07MuQlilYXRfPN3nz37Z8bdnSHm2qRllrzDw==',
+        'ed25519',
+        'chronicle-dev-key',
+    ))->toBe($html);
+});
+
+it('refuses signed data that is not a report', function (string $signedData) {
+    expect(fn () => app(ComplianceReport::class)->render($signedData, 'sig', 'ed25519', null))
+        ->toThrow(InvalidArgumentException::class);
+})->with([
+    'not JSON' => ['x'],
+    'a number' => ['1'],
+    'empty' => ['{}'],
+    'a key missing' => ['{"generated_at":"2026-12-12T20:00:37+00:00","entry_count":3}'],
+    'a count that is text' => ['{"generated_at":"2026-12-12T20:00:37+00:00","entry_count":"3","first_entry_id":null,"last_entry_id":null,"chain_head":null,"from":null,"to":null}'],
+    'an id that is a list' => ['{"generated_at":"2026-12-12T20:00:37+00:00","entry_count":3,"first_entry_id":[],"last_entry_id":null,"chain_head":null,"from":null,"to":null}'],
+    'no date' => ['{"generated_at":null,"entry_count":3,"first_entry_id":null,"last_entry_id":null,"chain_head":null,"from":null,"to":null}'],
+    'a relative date' => ['{"generated_at":"2026-12-12T20:00:37+00:00","entry_count":3,"first_entry_id":null,"last_entry_id":null,"chain_head":null,"from":"yesterday","to":null}'],
+]);
+
+it('generates the report of a class that signs data of its own', function () {
+    $result = app(ComplianceReportWithOwnData::class)->generate(storage_path('chronicle-report-'.Str::uuid().'.html'));
+
+    expect($result->reportHash)->toBe(hash('sha256', (string) reportSignedData($result->html)))
+        ->and((string) reportSignedData($result->html))->toContain('"entries":0');
+});
+
+it('gives the dates it was called with to a class that renders its own page', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 10:11:12.345', 'UTC'));
+
+    $result = app(PreciseComplianceReport::class)->generate(
+        storage_path('chronicle-report-'.Str::uuid().'.html'),
+        from: Carbon::parse('2026-01-01', 'Europe/Athens'),
+    );
+
+    expect($result->html)->toContain('<p>10:11:12.345 UTC, from Europe/Athens</p>');
 });
