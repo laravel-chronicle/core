@@ -26,6 +26,7 @@ use Chronicle\Verification\VerificationRun;
 use Chronicle\Verification\VerificationScope;
 use Chronicle\Verification\VerifiesCheckpointSignature;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Schema;
@@ -90,11 +91,11 @@ final class VerifyEntryCommand extends Command
     protected bool $anchorsOwed = false;
 
     /**
-     * Where the owed anchor check starts: the `entry_count` of the earliest
-     * checkpoint a failed check stopped at. Null when that is not known, and
-     * every checkpoint is checked.
+     * Where the owed anchor check starts: the earliest checkpoint a failed
+     * check stopped at. Null when that is not known, and every checkpoint is
+     * checked.
      */
-    protected ?int $owedAnchorsFrom = null;
+    protected ?Checkpoint $owedAnchorsFrom = null;
 
     /**
      * Set when a checkpoint mode fell back to a walk of the whole stream
@@ -243,7 +244,7 @@ final class VerifyEntryCommand extends Command
         AnchorVerifier $anchorVerifier,
     ): int {
         $this->startedAt = now();
-        $this->latestCheckpointId = $this->latestCheckpointId();
+        $this->latestCheckpointId = $this->newestCheckpoint()?->id;
         $this->resumePoint = null;
         $this->anchorsOwed = false;
         $this->owedAnchorsFrom = null;
@@ -393,12 +394,7 @@ final class VerifyEntryCommand extends Command
      */
     protected function verifySinceLastCheckpoint(IntegrityVerifier $verifier): int
     {
-        $last = Checkpoint::query()
-            ->where('stream', $this->stream)
-            ->orderByDesc('entry_count')
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
-            ->first();
+        $last = $this->newestCheckpoint();
 
         if ($last === null) {
             $this->warn('No checkpoints exist; falling back to full verification.');
@@ -631,7 +627,7 @@ final class VerifyEntryCommand extends Command
 
             if ($failedChecks !== []) {
                 $this->anchorsOwed = true;
-                $this->owedAnchorsFrom = $this->earliestEntryCount($failedChecks);
+                $this->owedAnchorsFrom = $this->earliestFailedCheckpoint($failedChecks);
 
                 if (! $this->option('anchors')) {
                     $this->warn('An anchor check failed since the last full pass; checking the anchors as well.');
@@ -665,71 +661,109 @@ final class VerifyEntryCommand extends Command
     }
 
     /**
-     * The `entry_count` of the earliest checkpoint the failed anchor checks
-     * stopped at. Null as soon as one of them cannot be placed - a run written
-     * before the outcome columns, a checkpoint that is gone or one from before
-     * the backfill - so that nothing a failed check may have covered is left out.
+     * The earliest checkpoint the failed anchor checks stopped at. Null as
+     * soon as one of them cannot be placed - a run written before the outcome
+     * columns or a checkpoint that is gone - so that nothing a failed check may
+     * have covered is left out.
      *
      * @param  list<VerificationRun>  $failedChecks
      */
-    protected function earliestEntryCount(array $failedChecks): ?int
+    protected function earliestFailedCheckpoint(array $failedChecks): ?Checkpoint
     {
-        $earliest = null;
+        $failed = [];
 
         foreach ($failedChecks as $run) {
             // Read past the accessor: before the outcome migration the column
             // is not there, and a strict model throws on a missing attribute.
             $failureId = $run->getAttributes()['failure_id'] ?? null;
 
-            $count = $failureId === null
+            $checkpoint = $failureId === null
                 ? null
-                : Checkpoint::query()->where('stream', $this->stream)->whereKey($failureId)->value('entry_count');
+                : Checkpoint::query()->where('stream', $this->stream)->whereKey($failureId)->first();
 
-            if (! is_numeric($count)) {
+            if ($checkpoint === null) {
                 return null;
             }
 
-            $earliest = $earliest === null ? (int) $count : min($earliest, (int) $count);
+            $failed[] = $checkpoint;
         }
 
-        return $earliest;
+        return $this->earliest($failed);
     }
 
     /**
-     * Where the anchor check of a resume starts, as an `entry_count`; null
-     * for every checkpoint. With --anchors it is the resume point; a check
-     * that is owed starts where the failed one stopped; with both, the earlier.
+     * The checkpoint the anchor check of a resume starts at; null for every
+     * checkpoint. With --anchors it is the resume point; a check that is owed
+     * starts where the failed one stopped; with both, the earlier.
      */
-    protected function resumeAnchorsFrom(): ?int
+    protected function resumeAnchorsFrom(): ?Checkpoint
     {
         $bounds = [];
 
         if ($this->option('anchors')) {
-            $bounds[] = $this->resumePoint?->entry_count;
+            $bounds[] = $this->resumePoint;
         }
 
         if ($this->anchorsOwed) {
             $bounds[] = $this->owedAnchorsFrom;
         }
 
-        if ($bounds === [] || in_array(null, $bounds, true)) {
-            return null;
-        }
+        $known = array_values(array_filter($bounds));
 
-        return (int) min($bounds);
+        return count($known) === count($bounds) ? $this->earliest($known) : null;
     }
 
-    protected function latestCheckpointId(): ?string
+    /**
+     * @param  list<Checkpoint>  $checkpoints
+     */
+    protected function earliest(array $checkpoints): ?Checkpoint
     {
-        /** @var string|null $id */
-        $id = Checkpoint::query()
+        usort($checkpoints, fn (Checkpoint $a, Checkpoint $b): int => [$a->created_at->getTimestamp(), $a->id] <=> [$b->created_at->getTimestamp(), $b->id]);
+
+        return $checkpoints[0] ?? null;
+    }
+
+    /**
+     * The checkpoints of the stream, oldest first: the order they were created
+     * in, as in their chain. Never by `entry_count`. It dropped after a prune
+     * before 1.18, and the signature of a checkpoint covers when it was
+     * created but not its count.
+     *
+     * @return Builder<Checkpoint>
+     */
+    protected function checkpointsOldestFirst(): Builder
+    {
+        return Checkpoint::query()
             ->where('stream', $this->stream)
-            ->orderByDesc('entry_count')
+            ->orderBy('created_at')
+            ->orderBy('id');
+    }
+
+    protected function newestCheckpoint(): ?Checkpoint
+    {
+        return $this->checkpointsOldestFirst()
+            ->reorder()
             ->orderByDesc('created_at')
             ->orderByDesc('id')
-            ->value('id');
+            ->first();
+    }
 
-        return $id;
+    /**
+     * Limit the checkpoints to those from one on (`>`) or up to one (`<`), the
+     * one itself included.
+     *
+     * @param  Builder<Checkpoint>  $query
+     * @param  '>'|'<'  $direction
+     */
+    protected function limitTo(Builder $query, string $direction, Checkpoint $checkpoint): void
+    {
+        $createdAt = $checkpoint->getRawOriginal('created_at');
+
+        $query->where(fn (Builder $bound) => $bound
+            ->where('created_at', $direction, $createdAt)
+            ->orWhere(fn (Builder $same) => $same
+                ->where('created_at', $createdAt)
+                ->where('id', $direction.'=', $checkpoint->id)));
     }
 
     protected function resumeTableAvailable(): bool
@@ -914,13 +948,9 @@ final class VerifyEntryCommand extends Command
         /** @var string|null $toId */
         $toId = $this->option('to-checkpoint');
 
-        // Checkpoints from before the backfill first, on every database:
-        // PostgreSQL sorts null last, and a failed check would then stop at a
-        // later checkpoint and the owed one start there, past those never read.
-        $query = Checkpoint::query()
-            ->where('stream', $this->stream)
-            ->orderByRaw('case when entry_count is null then 0 else 1 end')
-            ->orderBy('entry_count');
+        // Oldest first: a failed check stops at the first bad one, and the
+        // owed one starts there.
+        $query = $this->checkpointsOldestFirst();
 
         if ($this->fellBackToFull) {
             /** @var Collection<int, Checkpoint> $every */
@@ -933,7 +963,7 @@ final class VerifyEntryCommand extends Command
             $from = $this->resumeAnchorsFrom();
 
             if ($from !== null) {
-                $query->where('entry_count', '>=', $from);
+                $this->limitTo($query, '>', $from);
             }
 
             /** @var Collection<int, Checkpoint> $resumed */
@@ -943,18 +973,18 @@ final class VerifyEntryCommand extends Command
         }
 
         if ($this->option('since-last-checkpoint')) {
-            return (clone $query)->reorder()->orderByDesc('entry_count')->limit(1)->get();
+            return Collection::make(array_filter([$this->newestCheckpoint()]));
         }
 
         if ($fromId !== null) {
             $from = Checkpoint::query()->where('stream', $this->stream)->find($fromId);
             if ($from !== null) {
-                $query->where('entry_count', '>=', $from->entry_count);
+                $this->limitTo($query, '>', $from);
             }
             if ($toId !== null) {
                 $to = Checkpoint::query()->where('stream', $this->stream)->find($toId);
                 if ($to !== null) {
-                    $query->where('entry_count', '<=', $to->entry_count);
+                    $this->limitTo($query, '<', $to);
                 }
             }
         }
