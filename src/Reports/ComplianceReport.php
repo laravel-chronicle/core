@@ -9,7 +9,10 @@ use Chronicle\Exceptions\UnknownSigningKeyException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
 use Chronicle\Streams\StreamName;
+use DateTimeImmutable;
+use DateTimeInterface;
 use Illuminate\Support\Carbon;
+use InvalidArgumentException;
 use JsonException;
 use RuntimeException;
 
@@ -53,21 +56,7 @@ class ComplianceReport
         $fromCarbon = $from instanceof Carbon ? $from : ($from !== null ? Carbon::instance($from) : null);
         $toCarbon = $to instanceof Carbon ? $to : ($to !== null ? Carbon::instance($to) : null);
 
-        $html = $this->renderHtml(
-            entryCount: $entryCount,
-            chainHead: $chainHead,
-            firstEntryId: $firstEntryId,
-            lastEntryId: $lastEntryId,
-            signedData: $signedData,
-            reportHash: $reportHash,
-            signature: $signature,
-            algorithm: $algorithm,
-            keyId: $keyId,
-            generatedAt: $generatedAt,
-            from: $fromCarbon,
-            to: $toCarbon,
-            stream: $stream,
-        );
+        $html = $this->render($signedData, $signature, $algorithm, $keyId);
 
         $result = new ComplianceReportResult(
             entryCount: $entryCount,
@@ -88,6 +77,79 @@ class ComplianceReport
         }
 
         return $result;
+    }
+
+    /**
+     * The page of a report, from the data that is signed. A generated report
+     * is rendered this way too, so it can be rebuilt from what it shows.
+     *
+     * @throws InvalidArgumentException when the data is not that of a report
+     */
+    public function render(string $signedData, string $signature, string $algorithm, ?string $keyId): string
+    {
+        $data = json_decode($signedData, true);
+
+        if (! is_array($data)) {
+            throw new InvalidArgumentException('The signed data of the report is not a JSON object.');
+        }
+
+        $entryCount = $data['entry_count'] ?? null;
+        $generatedAt = $this->signedDate($data, 'generated_at');
+
+        if (! is_int($entryCount) || $generatedAt === null) {
+            throw new InvalidArgumentException('The signed data of the report has no entry count or date.');
+        }
+
+        return $this->renderHtml(
+            entryCount: $entryCount,
+            chainHead: $this->signedString($data, 'chain_head'),
+            firstEntryId: $this->signedString($data, 'first_entry_id'),
+            lastEntryId: $this->signedString($data, 'last_entry_id'),
+            signedData: $signedData,
+            reportHash: hash('sha256', $signedData),
+            signature: $signature,
+            algorithm: $algorithm,
+            keyId: $keyId,
+            generatedAt: $generatedAt,
+            from: $this->signedDate($data, 'from'),
+            to: $this->signedDate($data, 'to'),
+            stream: array_key_exists('stream', $data) ? (string) $this->signedString($data, 'stream') : StreamName::DEFAULT,
+        );
+    }
+
+    /**
+     * @param  array<mixed>  $data
+     */
+    private function signedString(array $data, string $key): ?string
+    {
+        $value = array_key_exists($key, $data) ? $data[$key] : false;
+
+        if ($value !== null && ! is_string($value)) {
+            throw new InvalidArgumentException("The signed data of the report has no valid [$key].");
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param  array<mixed>  $data
+     */
+    private function signedDate(array $data, string $key): ?Carbon
+    {
+        $value = $this->signedString($data, $key);
+
+        if ($value === null) {
+            return null;
+        }
+
+        // Only the format it is written in: Carbon would also take "yesterday".
+        $date = DateTimeImmutable::createFromFormat(DateTimeInterface::ATOM, $value);
+
+        if ($date === false) {
+            throw new InvalidArgumentException("The signed data of the report has no valid [$key].");
+        }
+
+        return Carbon::instance($date);
     }
 
     public function verify(

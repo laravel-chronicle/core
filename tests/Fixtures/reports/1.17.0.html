@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chronicle Compliance Report</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 860px; margin: 40px auto; padding: 0 20px; color: #1a1a1a; }
+    h1 { font-size: 1.4rem; border-bottom: 2px solid #1a1a1a; padding-bottom: 8px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 24px; }
+    th { text-align: left; width: 200px; padding: 10px 12px; background: #f5f5f5; font-weight: 600; vertical-align: top; }
+    td { padding: 10px 12px; word-break: break-all; font-family: monospace; font-size: 0.85rem; }
+    tr { border-bottom: 1px solid #e0e0e0; }
+    .label { font-family: system-ui, sans-serif; font-size: 0.9rem; }
+    .sig-block { margin-top: 32px; padding: 16px; background: #f9f9f9; border: 1px solid #ddd; border-radius: 4px; font-size: 0.75rem; color: #555; }
+    .sig-block strong { color: #1a1a1a; display: block; margin-bottom: 8px; }
+    .sig-block pre { margin: 8px 0 0; white-space: pre-wrap; word-break: break-all; font-size: 0.8rem; color: #1a1a1a; }
+    @media print { body { margin: 20px; } }
+  </style>
+</head>
+<body>
+  <h1>Chronicle Compliance Report</h1>
+  <table>
+    <tr><th class="label">Generated</th><td>2026-12-12T20:00:37+00:00</td></tr>
+    <tr><th class="label">Period</th><td>2026-01-01 – 2026-12-31</td></tr>
+    <tr><th class="label">Entry count</th><td>3</td></tr>
+    <tr><th class="label">Chain head</th><td>92f1f113c15729f09610ee6e7afd3d7aa45e5f71fd69051ed17bfb2ebaeebef0</td></tr>
+    <tr><th class="label">First entry</th><td>01M9NXFNYX2WWNBQE1XK0E3TDB</td></tr>
+    <tr><th class="label">Last entry</th><td>01M9NXFNZSXPVFFD30KMX2T8X0</td></tr>
+    <tr><th class="label">Report hash (SHA-256)</th><td>6047629e29f25d32e81fe041afb001284eb8b0e679d4d5cce4b02f9fe66bc339</td></tr>
+  </table>
+  <div class="sig-block">
+    <strong>Signed data</strong>
+    <div>The report hash is the SHA-256 of this exact text, and the signature covers the report hash.</div>
+    <pre id="signed-data">{&quot;generated_at&quot;:&quot;2026-12-12T20:00:37+00:00&quot;,&quot;entry_count&quot;:3,&quot;first_entry_id&quot;:&quot;01M9NXFNYX2WWNBQE1XK0E3TDB&quot;,&quot;last_entry_id&quot;:&quot;01M9NXFNZSXPVFFD30KMX2T8X0&quot;,&quot;chain_head&quot;:&quot;92f1f113c15729f09610ee6e7afd3d7aa45e5f71fd69051ed17bfb2ebaeebef0&quot;,&quot;from&quot;:&quot;2026-01-01T00:00:00+00:00&quot;,&quot;to&quot;:&quot;2026-12-31T00:00:00+00:00&quot;}</pre>
+  </div>
+  <div class="sig-block">
+    <strong>Signature block</strong>
+    <div><b>Algorithm:</b> ed25519</div>
+    <div><b>Key ID:</b> chronicle-dev-key</div>
+    <div style="margin-top:8px;word-break:break-all;"><b>Signature:</b> ZZdsL3AxCDfTWTuxG1vY69hr1CHFwTWZWbru0j147T0ZkqkD9W07MuQlilYXRfPN3nz37Z8bdnSHm2qRllrzDw==</div>
+  </div>
+</body>
+</html>
