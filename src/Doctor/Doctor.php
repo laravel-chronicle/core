@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Doctor;
 
 use Chronicle\Contracts\DoctorCheck;
+use Chronicle\Doctor\Checks\DatabaseCheck;
 use Illuminate\Contracts\Container\Container;
 use Throwable;
 
@@ -22,7 +23,9 @@ final readonly class Doctor
      *
      * @var array<string, class-string<DoctorCheck>>
      */
-    public const CHECKS = [];
+    public const CHECKS = [
+        'Database' => DatabaseCheck::class,
+    ];
 
     protected const OTHER = 'Other checks';
 
@@ -43,9 +46,11 @@ final readonly class Doctor
     public function run(int $maxAgeDays = 7): array
     {
         $results = [];
+        $schema = new LedgerSchema;
 
         foreach ($this->checks as $group => $class) {
             $this->collect($results, $group, fn (): mixed => $this->container->make($class, [
+                'schema' => $schema,
                 'maxAgeDays' => $maxAgeDays,
             ]));
         }
