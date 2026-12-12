@@ -7,6 +7,8 @@ namespace Chronicle\Console\Commands;
 use Carbon\CarbonInterface;
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Console\Concerns\ChecksStream;
+use Chronicle\Events\VerificationFailed;
+use Chronicle\Events\VerificationPassed;
 use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
@@ -15,9 +17,11 @@ use Chronicle\Verification\AnchorVerifier;
 use Chronicle\Verification\CheckpointChainVerifier;
 use Chronicle\Verification\EntryVerifier;
 use Chronicle\Verification\IntegrityVerifier;
+use Chronicle\Verification\VerificationEvents;
 use Chronicle\Verification\VerificationFailure;
 use Chronicle\Verification\VerificationResult;
 use Chronicle\Verification\VerificationRun;
+use Chronicle\Verification\VerificationScope;
 use Chronicle\Verification\VerifiesCheckpointSignature;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
@@ -102,8 +106,9 @@ final class VerifyEntryCommand extends Command
      * once that check has finished, never before: were the check to throw, or
      * the process to die, a pass already on record would be the stream's last
      * verification, and would clear a failed anchor check it never repeated.
+     * Its event waits with it.
      *
-     * @var array<string, mixed>|null
+     * @var array{mode: string, result: VerificationResult, run: array<string, mixed>|null}|null
      */
     protected ?array $pendingPass = null;
 
@@ -243,7 +248,9 @@ final class VerifyEntryCommand extends Command
         $this->fellBackToFull = false;
         $this->pendingPass = null;
 
-        $verifier = $verifier->forStream($this->stream);
+        // Their events are fired here instead, once the run is recorded.
+        $verifier = $verifier->forStream($this->stream)->withoutEvents();
+        $anchorVerifier = $anchorVerifier->withoutEvents();
         $chainVerifier = $chainVerifier->forStream($this->stream);
 
         $baseExit = $this->option('resume')
@@ -327,7 +334,7 @@ final class VerifyEntryCommand extends Command
         $fromFailure = $this->checkpointSignatureFailure($from, $keyRing);
         if ($fromFailure !== null) {
             $this->error("From-checkpoint signature invalid [$fromFailure].");
-            $this->recordRun('from-checkpoint', 0, $fromFailure, $from->id);
+            $this->recordBadCheckpoint($fromFailure, $from);
 
             return self::FAILURE;
         }
@@ -357,7 +364,7 @@ final class VerifyEntryCommand extends Command
         $toFailure = $this->checkpointSignatureFailure($to, $keyRing);
         if ($toFailure !== null) {
             $this->error("To-checkpoint signature invalid [$toFailure].");
-            $this->recordRun('from-checkpoint', 0, $toFailure, $to->id);
+            $this->recordBadCheckpoint($toFailure, $to);
 
             return self::FAILURE;
         }
@@ -703,18 +710,61 @@ final class VerifyEntryCommand extends Command
         return Schema::connection($connection)->hasColumns($table, VerificationRun::OUTCOME_COLUMNS);
     }
 
+    /**
+     * Record how verification of the stream went, then fire its event: a
+     * listener finds the run, and cannot keep it from being written.
+     *
+     * A pass an anchor check still follows is kept back until that check has
+     * finished (see {@see self::$pendingPass}).
+     */
     protected function recordResult(string $mode, VerificationResult $result): void
     {
-        $this->recordRun(
+        $outcome = ['mode' => $mode, 'result' => $result, 'run' => $this->runOf(
             $mode,
             $result->checked(),
             $result->hasFailed() ? ($result->failureType() ?? 'unknown') : null,
             $result->entryId(),
+        )];
+
+        if ($result->isValid() && $this->anchorCheckDue()) {
+            $this->pendingPass = $outcome;
+
+            return;
+        }
+
+        VerificationEvents::fire($this->recordOutcome($outcome));
+    }
+
+    /**
+     * A checkpoint given to start from or end at, whose signature is not valid.
+     */
+    protected function recordBadCheckpoint(string $failureCode, Checkpoint $checkpoint): void
+    {
+        $result = new VerificationResult;
+        $result->fail($failureCode, $checkpoint->id);
+
+        $this->recordResult('from-checkpoint', $result);
+    }
+
+    /**
+     * Write the run of an outcome and return the event to fire for it.
+     *
+     * @param  array{mode: string, result: VerificationResult, run: array<string, mixed>|null}  $outcome
+     */
+    protected function recordOutcome(array $outcome): VerificationPassed|VerificationFailed
+    {
+        $run = $outcome['run'] === null ? null : VerificationRun::create($outcome['run']);
+
+        return VerificationEvents::forResult(
+            $outcome['result'],
+            VerificationScope::from($outcome['mode']),
+            $this->stream,
+            $run?->id,
         );
     }
 
     /**
-     * Record how verification of the stream went: a pass, or with a failure
+     * The run to record for the stream: a pass, or with a failure
      * code a failure and where it stopped. Only a pass of a mode that walks the
      * stream from its start carries a checkpoint, the one `--resume` continues
      * from: the latest when the run began (see {@see self::$latestCheckpointId}).
@@ -723,13 +773,14 @@ final class VerifyEntryCommand extends Command
      * written with the columns the table had before it: `status` still says
      * whether it passed, and the timing and the place of a failure are left out.
      *
-     * A pass an anchor check still follows is kept back until that check has
-     * finished (see {@see self::$pendingPass}).
+     * Null when there is no table to record it in.
+     *
+     * @return array<string, mixed>|null
      */
-    protected function recordRun(string $mode, int $verifiedCount, ?string $failureCode = null, ?string $failureId = null): void
+    protected function runOf(string $mode, int $verifiedCount, ?string $failureCode = null, ?string $failureId = null): ?array
     {
         if (! $this->resumeTableAvailable()) {
-            return;
+            return null;
         }
 
         $passed = $failureCode === null;
@@ -753,45 +804,56 @@ final class VerifyEntryCommand extends Command
             ];
         }
 
-        if ($passed && $this->anchorCheckDue()) {
-            $this->pendingPass = $run;
-
-            return;
-        }
-
-        VerificationRun::create($run);
+        return $run;
     }
 
     /**
-     * Write the pass that waited for the anchor check, now that it finished.
+     * Write the pass that waited for the anchor check, now that it finished,
+     * and return the event to fire for it.
      */
-    protected function recordPendingPass(): void
+    protected function recordPendingPass(): VerificationPassed|VerificationFailed|null
     {
-        if ($this->pendingPass !== null) {
-            VerificationRun::create($this->pendingPass);
-        }
+        $event = $this->pendingPass === null ? null : $this->recordOutcome($this->pendingPass);
 
         $this->pendingPass = null;
+
+        return $event;
     }
 
     protected function verifyAnchors(AnchorVerifier $anchorVerifier): int
     {
         // If this throws, nothing is recorded: the walk's pass with it.
-        $result = $anchorVerifier->verify($this->checkpointsInScope());
+        $checkpoints = $this->checkpointsInScope();
+        $result = $anchorVerifier->verify($checkpoints);
 
         // The pass first: a failed check has to be the later of the two runs.
-        $this->recordPendingPass();
+        $walkEvent = $this->recordPendingPass();
 
         if ($result->hasFailed()) {
             $this->error('Anchor verification failed.');
             $this->line('Type: '.$result->failureType());
             $this->line('Checkpoint: '.$result->entryId());
-            $this->recordRun(VerificationRun::MODE_ANCHORS, 0, $result->failureType() ?? 'unknown', $result->entryId());
 
-            return self::FAILURE;
+            $run = $this->runOf(VerificationRun::MODE_ANCHORS, 0, $result->failureType() ?? 'unknown', $result->entryId());
+
+            if ($run !== null) {
+                VerificationRun::create($run);
+            }
+        } else {
+            $this->line("✓ Anchors verified: {$result->checked()}");
         }
 
-        $this->line("✓ Anchors verified: {$result->checked()}");
+        // Only now that both runs are written: a listener that ends the
+        // process must not leave the pass on record without the failure.
+        if ($walkEvent !== null) {
+            VerificationEvents::fire($walkEvent);
+        }
+
+        VerificationEvents::fire(VerificationEvents::forAnchors($result, $checkpoints));
+
+        if ($result->hasFailed()) {
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }
