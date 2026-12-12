@@ -27,6 +27,7 @@ use Chronicle\Console\Commands\SubjectEraseCommand;
 use Chronicle\Console\Commands\SubjectKeysCommand;
 use Chronicle\Console\Commands\VerifyEntryCommand;
 use Chronicle\Console\Commands\VerifyExportCommand;
+use Chronicle\Console\Commands\VerifyReportCommand;
 use Chronicle\Context\QueueJobContext;
 use Chronicle\Contracts\EntryExtension;
 use Chronicle\Contracts\LedgerReader as LedgerReaderContract;
@@ -117,6 +118,7 @@ final class ChronicleServiceProvider extends ServiceProvider
                 CreateCheckpointCommand::class,
                 ExportCommand::class,
                 VerifyExportCommand::class,
+                VerifyReportCommand::class,
                 InstallCommand::class,
                 ReportCommand::class,
                 StatsCommand::class,

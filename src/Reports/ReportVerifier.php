@@ -87,7 +87,9 @@ class ReportVerifier
             return new ReportCheck(ReportCheckType::Signature, false, "no key for $key in the key ring");
         }
 
-        return new ReportCheck(ReportCheckType::Signature, $provider->verify($reportHash, $signature), $key);
+        return $provider->verify($reportHash, $signature)
+            ? new ReportCheck(ReportCheckType::Signature, true, $key)
+            : new ReportCheck(ReportCheckType::Signature, false, "not valid ($key)");
     }
 
     /**
