@@ -142,3 +142,31 @@ it('tombstones a never-seen subject so it can never mint a key', function () {
         ->and(fn () => $manager->getOrCreate('App\\Models\\User', '99'))
         ->toThrow(EncryptionException::class);
 });
+
+it('uses the key another writer created first', function () {
+    $theirs = str_repeat("\x07", SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES);
+    $done = false;
+
+    // Two requests for a subject without a key both find none. The other one
+    // stores its key between our look-up and our insert.
+    DB::listen(function () use ($theirs, &$done) {
+        if ($done) {
+            return;
+        }
+
+        $done = true;
+        DB::table('chronicle_subject_keys')->insert([
+            'id' => '01J2Q5M2M8M0P0X2A9BTD3M7D1',
+            'subject_type' => 'App\\Models\\User',
+            'subject_id' => '1',
+            'wrapped_dek' => app(KeyEncryptionManager::class)->provider()->wrap($theirs),
+            'kek_id' => 'local',
+            'status' => 'active',
+            'created_at' => now(),
+        ]);
+    });
+
+    expect(app(SubjectKeyManager::class)->getOrCreate('App\\Models\\User', '1'))->toBe($theirs)
+        ->and($done)->toBeTrue()
+        ->and(SubjectKey::query()->where('subject_id', '1')->count())->toBe(1);
+});
