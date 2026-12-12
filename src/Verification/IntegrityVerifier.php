@@ -21,6 +21,9 @@ use JsonException;
  * Verifies the default stream, the chain of a ledger without streams. Use
  * forStream() to verify another stream: every stream is an independent chain,
  * so one stream's failure says nothing about the others.
+ *
+ * Every verification fires VerificationPassed or VerificationFailed, unless
+ * the verifier comes from withoutEvents().
  */
 final class IntegrityVerifier
 {
@@ -33,6 +36,8 @@ final class IntegrityVerifier
     protected KeyRing $keyRing;
 
     protected string $stream = StreamName::DEFAULT;
+
+    protected bool $events = true;
 
     public function __construct(
         CanonicalPayloadSerializer $serializer,
@@ -58,6 +63,17 @@ final class IntegrityVerifier
     }
 
     /**
+     * A verifier that fires no events. The verifier it is called on is unchanged.
+     */
+    public function withoutEvents(): static
+    {
+        $verifier = clone $this;
+        $verifier->events = false;
+
+        return $verifier;
+    }
+
+    /**
      * The stream this verifier checks.
      */
     public function stream(): string
@@ -74,7 +90,10 @@ final class IntegrityVerifier
      */
     public function verify(?callable $onProgress = null): VerificationResult
     {
-        return $this->walk(previousChain: ChainHasher::genesis($this->stream), afterSequence: 0, onProgress: $onProgress);
+        return $this->announce(
+            $this->walk(previousChain: ChainHasher::genesis($this->stream), afterSequence: 0, onProgress: $onProgress),
+            VerificationScope::Full,
+        );
     }
 
     /**
@@ -87,6 +106,16 @@ final class IntegrityVerifier
      * @throws JsonException
      */
     public function verifyFrom(Checkpoint $checkpoint, ?callable $onProgress = null): VerificationResult
+    {
+        return $this->announce($this->walkFrom($checkpoint, $onProgress), VerificationScope::FromCheckpoint);
+    }
+
+    /**
+     * @param  callable(int $processed): void|null  $onProgress
+     *
+     * @throws JsonException
+     */
+    protected function walkFrom(Checkpoint $checkpoint, ?callable $onProgress): VerificationResult
     {
         $result = new VerificationResult;
 
@@ -133,13 +162,13 @@ final class IntegrityVerifier
         string $expectedEndingChain,
         ?callable $onProgress = null,
     ): VerificationResult {
-        return $this->walk(
+        return $this->announce($this->walk(
             previousChain: $previousChain,
             afterSequence: $afterSequence,
             onProgress: $onProgress,
             throughSequence: $throughSequence,
             expectedEndingChain: $expectedEndingChain,
-        );
+        ), VerificationScope::Segment);
     }
 
     /**
@@ -175,6 +204,16 @@ final class IntegrityVerifier
             );
         }
 
+        return $this->announce($this->walkRange($fromSequence, $toSequence, $onProgress), VerificationScope::EntryRange);
+    }
+
+    /**
+     * @param  callable(int $processed): void|null  $onProgress
+     *
+     * @throws JsonException
+     */
+    protected function walkRange(int $fromSequence, int $toSequence, ?callable $onProgress): VerificationResult
+    {
         $result = new VerificationResult;
         $resolver = new EnclosingCheckpointResolver($this->stream);
 
@@ -203,8 +242,8 @@ final class IntegrityVerifier
         // Recompute from the last enclosing signed checkpoint to the head.
         if ($endCheckpoint === null) {
             return $startCheckpoint !== null
-                ? $this->verifyFrom($startCheckpoint, $onProgress)
-                : $this->verify($onProgress);
+                ? $this->walkFrom($startCheckpoint, $onProgress)
+                : $this->walk(previousChain: $previousChain, afterSequence: 0, onProgress: $onProgress);
         }
 
         $endFailure = $this->checkpointSignatureFailure($endCheckpoint, $this->keyRing);
@@ -233,13 +272,25 @@ final class IntegrityVerifier
             return $result;
         }
 
-        return $this->verifySegment(
+        return $this->walk(
             previousChain: $previousChain,
             afterSequence: $afterSequence,
+            onProgress: $onProgress,
             throughSequence: $throughSequence,
             expectedEndingChain: $endCheckpoint->chain_hash,
-            onProgress: $onProgress,
         );
+    }
+
+    /**
+     * Fire the event of a finished verification and hand its result back.
+     */
+    protected function announce(VerificationResult $result, VerificationScope $scope): VerificationResult
+    {
+        if ($this->events) {
+            VerificationEvents::fire(VerificationEvents::forResult($result, $scope, $this->stream));
+        }
+
+        return $result;
     }
 
     /**
@@ -261,6 +312,7 @@ final class IntegrityVerifier
         $verifiedCheckpoints = [];
 
         $lastEntryId = '';
+        $lastSequence = null;
 
         $entries = Chronicle::newEntryQuery()
             ->where('stream', $this->stream)
@@ -271,6 +323,10 @@ final class IntegrityVerifier
             $expectedEndingChain = $head?->chain_hash;
         }
 
+        if ($throughSequence > $afterSequence) {
+            $result->covering($afterSequence + 1, $throughSequence);
+        }
+
         /** @var Entry $entry */
         foreach ($entries->where('sequence', '<=', $throughSequence)->lazyById(1000, 'sequence') as $entry) {
             // Payload verification
@@ -278,14 +334,14 @@ final class IntegrityVerifier
             $payloadHash = hash('sha256', $canonical);
 
             if (! hash_equals($payloadHash, (string) $entry->payload_hash)) {
-                $result->fail(VerificationFailure::PayloadHashMismatch->value, $entry->id);
+                $result->fail(VerificationFailure::PayloadHashMismatch->value, $entry->id, $entry->sequence);
 
                 return $result;
             }
 
             // Column / payload divergence (Task 2)
             if (! $this->columnsMatchPayload($entry, $entry->payload, $this->serializer)) {
-                $result->fail(VerificationFailure::ColumnPayloadDivergence->value, $entry->id);
+                $result->fail(VerificationFailure::ColumnPayloadDivergence->value, $entry->id, $entry->sequence);
 
                 return $result;
             }
@@ -294,7 +350,7 @@ final class IntegrityVerifier
             $expectedChain = $this->chainHasher->hash($previousChain, $payloadHash);
 
             if (! hash_equals($expectedChain, (string) $entry->chain_hash)) {
-                $result->fail(VerificationFailure::ChainHashMismatch->value, $entry->id);
+                $result->fail(VerificationFailure::ChainHashMismatch->value, $entry->id, $entry->sequence);
 
                 return $result;
             }
@@ -304,13 +360,13 @@ final class IntegrityVerifier
                 $checkpoint = Checkpoint::find($entry->checkpoint_id);
 
                 if (! $checkpoint) {
-                    $result->fail(VerificationFailure::CheckpointMissing->value, $entry->id);
+                    $result->fail(VerificationFailure::CheckpointMissing->value, $entry->id, $entry->sequence);
 
                     return $result;
                 }
 
                 if (($checkpoint->stream ?? StreamName::DEFAULT) !== $this->stream) {
-                    $result->fail(VerificationFailure::StreamMismatch->value, $entry->id);
+                    $result->fail(VerificationFailure::StreamMismatch->value, $entry->id, $entry->sequence);
 
                     return $result;
                 }
@@ -318,7 +374,7 @@ final class IntegrityVerifier
                 $signatureFailure = $this->checkpointSignatureFailure($checkpoint, $this->keyRing);
 
                 if ($signatureFailure !== null) {
-                    $result->fail($signatureFailure, $entry->id);
+                    $result->fail($signatureFailure, $entry->id, $entry->sequence);
 
                     return $result;
                 }
@@ -329,6 +385,7 @@ final class IntegrityVerifier
             $previousChain = $entry->chain_hash;
             $count++;
             $lastEntryId = $entry->id;
+            $lastSequence = $entry->sequence;
 
             if ($onProgress) {
                 $onProgress($count);
@@ -336,7 +393,7 @@ final class IntegrityVerifier
         }
 
         if ($expectedEndingChain !== null && ! hash_equals($previousChain, $expectedEndingChain)) {
-            $result->fail(VerificationFailure::SegmentDiscontinuous->value, $lastEntryId);
+            $result->fail(VerificationFailure::SegmentDiscontinuous->value, $lastEntryId, $lastSequence);
 
             return $result;
         }
