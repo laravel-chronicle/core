@@ -52,6 +52,7 @@ use Chronicle\Pipeline\HashPayload;
 use Chronicle\Pipeline\PersistEntry;
 use Chronicle\Pipeline\RunExtensions;
 use Chronicle\Reports\ComplianceReport;
+use Chronicle\Reports\ReportVerifier;
 use Chronicle\Signing\ConfigKeyRing;
 use Chronicle\Signing\KeyRing;
 use Chronicle\Signing\LegacySigningConfigAdapter;
@@ -278,6 +279,7 @@ final class ChronicleServiceProvider extends ServiceProvider
         $this->app->singleton(ExportVerifier::class);
         $this->app->singleton(ExportChainVerifier::class);
         $this->app->singleton(ComplianceReport::class);
+        $this->app->singleton(ReportVerifier::class);
 
         $this->app->singleton(ExportManager::class, function (Application $app) {
             return new ExportManager(
