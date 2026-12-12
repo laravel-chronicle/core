@@ -61,6 +61,13 @@ final class VerifyEntryCommand extends Command
     protected ?CarbonInterface $startedAt = null;
 
     /**
+     * The latest checkpoint of the current stream when its verification began,
+     * the resume point of a run that passes. One created while the run is
+     * going covers entries past the head the walk pinned, which it never read.
+     */
+    protected ?string $latestCheckpointId = null;
+
+    /**
      * With --resume, the checkpoint of the last passed walk of the stream:
      * the one the resume continues from, or would have, had a failure not
      * made it walk the whole stream. Null when there is none.
@@ -220,6 +227,7 @@ final class VerifyEntryCommand extends Command
         AnchorVerifier $anchorVerifier,
     ): int {
         $this->startedAt = now();
+        $this->latestCheckpointId = $this->latestCheckpointId();
         $this->resumePoint = null;
         $this->anchorsOwed = false;
         $this->owedAnchorsFrom = null;
@@ -649,6 +657,19 @@ final class VerifyEntryCommand extends Command
         return (int) min($bounds);
     }
 
+    protected function latestCheckpointId(): ?string
+    {
+        /** @var string|null $id */
+        $id = Checkpoint::query()
+            ->where('stream', $this->stream)
+            ->orderByDesc('entry_count')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->value('id');
+
+        return $id;
+    }
+
     protected function resumeTableAvailable(): bool
     {
         $table = Config::string('chronicle.tables.verification_runs', 'chronicle_verification_runs');
@@ -686,7 +707,8 @@ final class VerifyEntryCommand extends Command
     /**
      * Record how verification of the stream went: a pass, or with a failure
      * code a failure and where it stopped. Only a pass of a mode that walks the
-     * stream from its start carries a checkpoint, the one `--resume` continues from.
+     * stream from its start carries a checkpoint, the one `--resume` continues
+     * from: the latest when the run began (see {@see self::$latestCheckpointId}).
      *
      * When the code is deployed before the outcome migration, the run is
      * written with the columns the table had before it: `status` still says
@@ -702,22 +724,12 @@ final class VerifyEntryCommand extends Command
         }
 
         $passed = $failureCode === null;
-        $lastCheckpointId = null;
-
-        if ($passed && in_array($mode, VerificationRun::RESUMABLE_MODES, true)) {
-            /** @var string|null $lastCheckpointId */
-            $lastCheckpointId = Checkpoint::query()
-                ->where('stream', $this->stream)
-                ->orderByDesc('entry_count')
-                ->orderByDesc('created_at')
-                ->orderByDesc('id')
-                ->value('id');
-        }
+        $marksProgress = $passed && in_array($mode, VerificationRun::RESUMABLE_MODES, true);
 
         $run = [
             'mode' => $mode,
             'stream' => $this->stream,
-            'last_checkpoint_id' => $lastCheckpointId,
+            'last_checkpoint_id' => $marksProgress ? $this->latestCheckpointId : null,
             'verified_count' => $verifiedCount,
             'status' => $passed ? VerificationRun::STATUS_PASSED : VerificationRun::STATUS_FAILED,
         ];
