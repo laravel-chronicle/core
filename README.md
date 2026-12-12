@@ -120,6 +120,18 @@ class Invoice extends Model
 
 `created`, `updated`, and `deleted` events are recorded automatically, with a structured diff for updates. For models you don't own, register an observer instead with `Chronicle::observe(Invoice::class)`. See [Auditing Eloquent Models](https://laravel-chronicle.dev/docs/auditing-eloquent-models).
 
+### Auditing sign-ins
+
+Record Laravel's own authentication events with one line in `.env`:
+
+```dotenv
+CHRONICLE_AUTH_EVENTS=true
+```
+
+Logins, logouts, failed logins, lockouts, password resets, registrations and email verifications are then recorded as `auth.login`, `auth.logout`, `auth.failed`, `auth.lockout`, `auth.password_reset`, `auth.registered` and `auth.verified`. Remove the ones you don't want from `chronicle.auth_events.events`.
+
+A failed login is recorded as the act of a guest on the account, by its id when the account exists. What was typed is not kept unless you list the login field, for example `'identifiers' => ['email']`. An entry that cannot be written is reported to your exception handler, and the sign-in goes on. See [Auditing Auth Events](https://laravel-chronicle.dev/docs/auditing-auth-events).
+
 ---
 
 ## Hash chaining
@@ -761,6 +773,7 @@ See the [Artisan Commands reference](https://laravel-chronicle.dev/docs/artisan-
 - **Verifiable exports** with independent verification
 - **Reference resolution** - turn stored `(type, id)` actors/subjects back into models or display labels, honouring morph maps
 - **Automatic model auditing** via the `HasChronicle` trait or observers
+- **Auth event auditing** - logins, failed logins, lockouts and password resets, with one line in `.env`
 - **Transactions & correlation IDs** for grouping related events
 - **Diff engine** for capturing field-level changes
 - **Extensible pipeline** - validators, policies, and context resolvers
