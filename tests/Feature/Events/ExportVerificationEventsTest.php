@@ -7,6 +7,7 @@ use Chronicle\Events\ExportVerificationPassed;
 use Chronicle\Exports\ExportManager;
 use Chronicle\Signing\KeyRing;
 use Chronicle\Support\CanonicalPayloadSerializer;
+use Chronicle\Tests\Fakes\ExtendedExportVerifier;
 use Chronicle\Verification\ExportVerifier;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
@@ -124,8 +125,8 @@ it('returns the result of an export when a listener throws', function () {
 });
 
 it('keeps the class of an extended verifier without events', function () {
-    $verifier = new readonly class(app(KeyRing::class), app(CanonicalPayloadSerializer::class)) extends ExportVerifier {};
+    $verifier = new ExtendedExportVerifier(app(KeyRing::class), app(CanonicalPayloadSerializer::class));
 
-    expect($verifier->withoutEvents())->toBeInstanceOf($verifier::class)
-        ->and($verifier->withoutEvents()->withoutEvents())->toBeInstanceOf($verifier::class);
+    expect($verifier->withoutEvents())->toBeInstanceOf(ExtendedExportVerifier::class)
+        ->and($verifier->withoutEvents()->withoutEvents())->toBeInstanceOf(ExtendedExportVerifier::class);
 });

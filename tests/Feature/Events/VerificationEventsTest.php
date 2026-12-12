@@ -7,11 +7,13 @@ use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Entry\Entry;
 use Chronicle\Events\VerificationFailed;
 use Chronicle\Events\VerificationPassed;
+use Chronicle\Tests\Fakes\UnwritableLogHandler;
 use Chronicle\Verification\CheckpointChainVerifier;
 use Chronicle\Verification\EntryVerifier;
 use Chronicle\Verification\IntegrityVerifier;
 use Chronicle\Verification\VerificationResult;
 use Chronicle\Verification\VerificationScope;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
@@ -310,6 +312,57 @@ it('returns the result when a listener throws', function () {
 
     Exceptions::assertReportedCount(2);
     Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'webhook down');
+});
+
+it('starts the range of a pruned ledger at the first entry that is left', function () {
+    [$first, $last] = twoVerifiableSegments();
+    DB::table('chronicle_entries')->where('sequence', '<=', 2)->delete();
+
+    $events = ledgerEventsOf(fn () => app(IntegrityVerifier::class)->verifyFrom($first));
+
+    expect($events)->toEqual([
+        new VerificationPassed(scope: VerificationScope::FromCheckpoint, stream: 'default', checked: 2, fromSequence: 3, toSequence: 4, runId: null),
+    ]);
+});
+
+it('returns the result when the exception of a listener cannot be reported', function () {
+    $this->app->instance(ExceptionHandler::class, new UnwritableLogHandler($this->app));
+    recordInStream('default');
+    Event::listen(fn (VerificationPassed $event) => throw new RuntimeException('webhook down'));
+
+    $log = tempnam(sys_get_temp_dir(), 'chronicle');
+    $previous = ini_set('error_log', $log);
+
+    try {
+        expect(app(IntegrityVerifier::class)->verify()->isValid())->toBeTrue()
+            ->and(file_get_contents($log))->toContain('webhook down');
+    } finally {
+        ini_set('error_log', (string) $previous);
+        unlink($log);
+    }
+});
+
+it('verifies on a connection that returns numbers as strings', function () {
+    twoVerifiableSegments();
+    $entry = tamperVerifiableEntry(3);
+    $pdo = DB::connection()->getPdo();
+    $pdo->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, true);
+
+    try {
+        $events = ledgerEventsOf(function () use ($entry) {
+            app(IntegrityVerifier::class)->verify();
+            app(EntryVerifier::class)->verify($entry->id);
+            app(EntryVerifier::class)->verify(Entry::query()->where('sequence', 2)->firstOrFail()->id);
+        });
+    } finally {
+        $pdo->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, false);
+    }
+
+    expect($events)->toHaveCount(3)
+        ->and($events[0]->fromSequence)->toBe(2)
+        ->and($events[1]->sequence)->toBe(3)
+        ->and($events[1]->toSequence)->toBe(4)
+        ->and($events[2]->sequence)->toBe(3);
 });
 
 it('survives a queue', function () {

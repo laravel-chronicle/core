@@ -13,6 +13,7 @@ use Chronicle\Events\AnchorVerificationPassed;
 use Chronicle\Events\VerificationFailed;
 use Chronicle\Events\VerificationPassed;
 use Chronicle\Facades\Chronicle;
+use Chronicle\Tests\Fakes\FlakyAnchor;
 use Chronicle\Verification\VerificationRun;
 use Chronicle\Verification\VerificationScope;
 use Illuminate\Support\Facades\DB;
@@ -249,6 +250,19 @@ it('fires nothing when the anchor check throws', function () {
     expect(fn () => $this->artisan('chronicle:verify', ['--anchors' => true])->run())->toThrow(InvalidArgumentException::class)
         ->and($this->fired)->toBe([])
         ->and(VerificationRun::query()->count())->toBe(0);
+});
+
+it('records a failed anchor check when the provider stops answering after it', function () {
+    commandSegment();
+    FlakyAnchor::$asked = 0;
+    config(['chronicle.anchoring.providers' => ['null' => ['provider' => FlakyAnchor::class]]]);
+    app()->forgetInstance(AnchorManager::class);
+
+    $this->artisan('chronicle:verify', ['--anchors' => true])->assertExitCode(1)->run();
+
+    expect(Chronicle::lastVerification()?->mode)->toBe('anchors')
+        ->and(Chronicle::lastVerification()?->isPassed())->toBeFalse()
+        ->and(firedClasses($this->fired))->toBe([VerificationPassed::class, AnchorVerificationFailed::class]);
 });
 
 it('fires once for --entry', function () {

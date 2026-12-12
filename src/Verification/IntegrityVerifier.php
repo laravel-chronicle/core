@@ -304,29 +304,33 @@ final class IntegrityVerifier
             ->where('sequence', '>', $afterSequence);
         if ($throughSequence === null) {
             $head = (clone $entries)->orderByDesc('sequence')->first(['sequence', 'chain_hash']);
-            $throughSequence = $head->sequence ?? $afterSequence;
+            $throughSequence = (int) ($head->sequence ?? $afterSequence);
             $expectedEndingChain = $head?->chain_hash;
-        }
-
-        if ($throughSequence > $afterSequence) {
-            $result->covering($afterSequence + 1, $throughSequence);
         }
 
         /** @var Entry $entry */
         foreach ($entries->where('sequence', '<=', $throughSequence)->lazyById(1000, 'sequence') as $entry) {
+            // Some connections return numbers as strings.
+            $sequence = (int) $entry->sequence;
+
+            // From the first entry that is there: earlier ones can be pruned.
+            if ($lastSequence === null) {
+                $result->covering($sequence, $throughSequence);
+            }
+
             // Payload verification
             $canonical = $this->serializer->serialize($entry->payload);
             $payloadHash = hash('sha256', $canonical);
 
             if (! hash_equals($payloadHash, (string) $entry->payload_hash)) {
-                $result->fail(VerificationFailure::PayloadHashMismatch->value, $entry->id, $entry->sequence);
+                $result->fail(VerificationFailure::PayloadHashMismatch->value, $entry->id, $sequence);
 
                 return $result;
             }
 
             // Column / payload divergence (Task 2)
             if (! $this->columnsMatchPayload($entry, $entry->payload, $this->serializer)) {
-                $result->fail(VerificationFailure::ColumnPayloadDivergence->value, $entry->id, $entry->sequence);
+                $result->fail(VerificationFailure::ColumnPayloadDivergence->value, $entry->id, $sequence);
 
                 return $result;
             }
@@ -335,7 +339,7 @@ final class IntegrityVerifier
             $expectedChain = $this->chainHasher->hash($previousChain, $payloadHash);
 
             if (! hash_equals($expectedChain, (string) $entry->chain_hash)) {
-                $result->fail(VerificationFailure::ChainHashMismatch->value, $entry->id, $entry->sequence);
+                $result->fail(VerificationFailure::ChainHashMismatch->value, $entry->id, $sequence);
 
                 return $result;
             }
@@ -345,13 +349,13 @@ final class IntegrityVerifier
                 $checkpoint = Checkpoint::find($entry->checkpoint_id);
 
                 if (! $checkpoint) {
-                    $result->fail(VerificationFailure::CheckpointMissing->value, $entry->id, $entry->sequence);
+                    $result->fail(VerificationFailure::CheckpointMissing->value, $entry->id, $sequence);
 
                     return $result;
                 }
 
                 if (($checkpoint->stream ?? StreamName::DEFAULT) !== $this->stream) {
-                    $result->fail(VerificationFailure::StreamMismatch->value, $entry->id, $entry->sequence);
+                    $result->fail(VerificationFailure::StreamMismatch->value, $entry->id, $sequence);
 
                     return $result;
                 }
@@ -359,7 +363,7 @@ final class IntegrityVerifier
                 $signatureFailure = $this->checkpointSignatureFailure($checkpoint, $this->keyRing);
 
                 if ($signatureFailure !== null) {
-                    $result->fail($signatureFailure, $entry->id, $entry->sequence);
+                    $result->fail($signatureFailure, $entry->id, $sequence);
 
                     return $result;
                 }
@@ -370,7 +374,7 @@ final class IntegrityVerifier
             $previousChain = $entry->chain_hash;
             $count++;
             $lastEntryId = $entry->id;
-            $lastSequence = $entry->sequence;
+            $lastSequence = $sequence;
 
             if ($onProgress) {
                 $onProgress($count);

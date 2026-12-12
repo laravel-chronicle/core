@@ -22,8 +22,8 @@ readonly class VerificationFailed
     /**
      * @param  string|null  $stream  Null for an entry id that does not exist
      * @param  string  $failureCode  A value of {@see VerificationFailure}
-     * @param  int|null  $fromSequence  First sequence in the range to read, null when it stopped before the entries
-     * @param  int|null  $toSequence  Last sequence in that range
+     * @param  int|null  $fromSequence  Sequence of the first entry that was read, null when none was
+     * @param  int|null  $toSequence  Last sequence in the range, which a failure stops short of
      * @param  string|null  $runId  The recorded VerificationRun, null outside `chronicle:verify`
      */
     public function __construct(

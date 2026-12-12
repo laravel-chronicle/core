@@ -53,7 +53,20 @@ final class VerificationEvents
         try {
             Event::dispatch($event);
         } catch (Throwable $e) {
+            self::report($e);
+        }
+    }
+
+    /**
+     * Report what a listener threw. That can throw too, when the log cannot be
+     * written: PHP's own error log is the last resort.
+     */
+    private static function report(Throwable $e): void
+    {
+        try {
             report($e);
+        } catch (Throwable $unreported) {
+            error_log("A listener of a Chronicle verification event failed: {$e->getMessage()} (not reported: {$unreported->getMessage()})");
         }
     }
 
@@ -102,13 +115,16 @@ final class VerificationEvents
     {
         $entry = $result->entry;
 
+        // Some connections return numbers as strings.
+        $sequence = $entry === null ? null : (int) $entry->sequence;
+
         if ($entry !== null && $result->isValid()) {
             return new VerificationPassed(
                 scope: VerificationScope::Entry,
                 stream: $entry->stream,
                 checked: 1,
-                fromSequence: $entry->sequence,
-                toSequence: $entry->sequence,
+                fromSequence: $sequence,
+                toSequence: $sequence,
             );
         }
 
@@ -117,10 +133,10 @@ final class VerificationEvents
             stream: $entry?->stream,
             failureCode: $result->failureCode() ?? 'unknown',
             entryId: $entry->id ?? $result->missingId,
-            sequence: $entry?->sequence,
+            sequence: $sequence,
             checkpointId: null,
-            fromSequence: $entry?->sequence,
-            toSequence: $entry?->sequence,
+            fromSequence: $sequence,
+            toSequence: $sequence,
         );
     }
 
@@ -150,11 +166,13 @@ final class VerificationEvents
     public static function forAnchors(VerificationResult $result, Collection $checkpoints): AnchorVerificationPassed|AnchorVerificationFailed
     {
         if ($result->hasFailed()) {
-            $failure = $result->anchorFailure();
-
             return new AnchorVerificationFailed(
                 failureCode: $result->failureType() ?? 'unknown',
-                failures: $failure === null ? [] : [$failure],
+                failures: [$result->anchorFailure() ?? new AnchorFailure(
+                    checkpointId: (string) $result->entryId(),
+                    provider: null,
+                    stream: $checkpoints->firstWhere('id', $result->entryId())?->stream,
+                )],
             );
         }
 

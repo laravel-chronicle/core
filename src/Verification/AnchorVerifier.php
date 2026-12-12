@@ -6,10 +6,10 @@ namespace Chronicle\Verification;
 
 use Chronicle\Anchoring\AnchorManager;
 use Chronicle\Anchoring\AnchorReceipt;
-use Chronicle\Anchoring\CheckpointAnchor;
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Streams\StreamName;
 use Illuminate\Database\Eloquent\Collection;
+use WeakMap;
 
 /**
  * Verifies that each in-scope checkpoint carries at least one valid external
@@ -24,10 +24,18 @@ readonly class AnchorVerifier
 {
     use FiresVerificationEvents;
 
+    /**
+     * The provider whose anchor did not verify, by checkpoint. Noted during
+     * the check, as a provider asked again can answer otherwise or time out.
+     *
+     * @var WeakMap<Checkpoint, string>
+     */
+    protected WeakMap $failedProviders;
+
     public function __construct(
         protected AnchorManager $manager,
     ) {
-        //
+        $this->failedProviders = new WeakMap;
     }
 
     /**
@@ -54,7 +62,7 @@ readonly class AnchorVerifier
             if (! $this->checkpointHasValidAnchor($checkpoint)) {
                 $result->failAnchor(new AnchorFailure(
                     checkpointId: $checkpoint->id,
-                    provider: $this->failedProvider($checkpoint),
+                    provider: $this->failedProviders[$checkpoint] ?? null,
                     stream: $checkpoint->stream ?? StreamName::DEFAULT,
                 ));
 
@@ -71,35 +79,23 @@ readonly class AnchorVerifier
 
     public function checkpointHasValidAnchor(Checkpoint $checkpoint): bool
     {
-        $anchors = $this->anchorsOf($checkpoint);
+        unset($this->failedProviders[$checkpoint]);
 
-        return $anchors->isNotEmpty() && $anchors->every(fn (CheckpointAnchor $anchor): bool => $this->anchorIsValid($checkpoint, $anchor));
-    }
+        $anchors = $checkpoint->anchors()->where('status', 'anchored')->get();
 
-    /**
-     * The provider of the first anchor that does not verify, null when the
-     * checkpoint has no anchor to blame.
-     */
-    protected function failedProvider(Checkpoint $checkpoint): ?string
-    {
-        return $this->anchorsOf($checkpoint)
-            ->first(fn (CheckpointAnchor $anchor): bool => ! $this->anchorIsValid($checkpoint, $anchor))
-            ?->provider;
-    }
+        foreach ($anchors as $anchor) {
+            $valid = $this->manager->provider($anchor->provider)->verify(
+                $checkpoint,
+                new AnchorReceipt($anchor->provider, $anchor->reference, $anchor->proof, $anchor->anchored_at ?? now()->toImmutable()),
+            );
 
-    /**
-     * @return Collection<int, CheckpointAnchor>
-     */
-    protected function anchorsOf(Checkpoint $checkpoint): Collection
-    {
-        return $checkpoint->anchors()->where('status', 'anchored')->get();
-    }
+            if (! $valid) {
+                $this->failedProviders[$checkpoint] = $anchor->provider;
 
-    protected function anchorIsValid(Checkpoint $checkpoint, CheckpointAnchor $anchor): bool
-    {
-        return $this->manager->provider($anchor->provider)->verify(
-            $checkpoint,
-            new AnchorReceipt($anchor->provider, $anchor->reference, $anchor->proof, $anchor->anchored_at ?? now()->toImmutable()),
-        );
+                return false;
+            }
+        }
+
+        return $anchors->isNotEmpty();
     }
 }

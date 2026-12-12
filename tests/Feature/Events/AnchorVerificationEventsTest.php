@@ -9,8 +9,12 @@ use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Events\AnchorVerificationFailed;
 use Chronicle\Events\AnchorVerificationPassed;
+use Chronicle\Tests\Fakes\FlakyAnchor;
+use Chronicle\Tests\Fakes\RefusingAnchorVerifier;
 use Chronicle\Verification\AnchorFailure;
 use Chronicle\Verification\AnchorVerifier;
+use Chronicle\Verification\VerificationEvents;
+use Chronicle\Verification\VerificationResult;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -131,15 +135,44 @@ it('fires nothing for anchors verified without events', function () {
 it('asks an extended verifier about each checkpoint', function () {
     $checkpoint = anchoredCheckpoint();
 
-    $verifier = new readonly class(app(AnchorManager::class)) extends AnchorVerifier
-    {
-        public function checkpointHasValidAnchor(Checkpoint $checkpoint): bool
-        {
-            return false;
-        }
-    };
+    $verifier = new RefusingAnchorVerifier(app(AnchorManager::class));
 
-    expect($verifier->withoutEvents()->verify(new Collection([$checkpoint]))->hasFailed())->toBeTrue();
+    expect($verifier->withoutEvents()->verify(new Collection([$checkpoint]))->hasFailed())->toBeTrue()
+        ->and(anchorEventsOf(fn () => $verifier->verify(new Collection([$checkpoint]))))->toEqual([
+            new AnchorVerificationFailed(
+                failureCode: 'anchor_invalid',
+                failures: [new AnchorFailure(checkpointId: $checkpoint->id, provider: null, stream: 'default')],
+            ),
+        ]);
+});
+
+it('names the checkpoint when an extended verifier made the result itself', function () {
+    $checkpoint = anchoredCheckpoint('tenant:1');
+
+    $result = new VerificationResult;
+    $result->fail('anchor_invalid', $checkpoint->id);
+
+    expect(VerificationEvents::forAnchors($result, new Collection([$checkpoint])))->toEqual(new AnchorVerificationFailed(
+        failureCode: 'anchor_invalid',
+        failures: [new AnchorFailure(checkpointId: $checkpoint->id, provider: null, stream: 'tenant:1')],
+    ));
+});
+
+it('asks a provider once, and names it whatever it would say the next time', function () {
+    $checkpoint = anchoredCheckpoint();
+    FlakyAnchor::$asked = 0;
+    config(['chronicle.anchoring.providers' => ['null' => ['provider' => FlakyAnchor::class]]]);
+    app()->forgetInstance(AnchorManager::class);
+
+    $events = anchorEventsOf(fn () => app(AnchorVerifier::class)->verify(new Collection([$checkpoint])));
+
+    expect(FlakyAnchor::$asked)->toBe(1)
+        ->and($events)->toEqual([
+            new AnchorVerificationFailed(
+                failureCode: 'anchor_invalid',
+                failures: [new AnchorFailure(checkpointId: $checkpoint->id, provider: 'null', stream: 'default')],
+            ),
+        ]);
 });
 
 it('returns the result of an anchor check when a listener throws', function () {

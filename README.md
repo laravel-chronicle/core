@@ -680,7 +680,7 @@ Event::listen(function (VerificationFailed $event) {
 - `VerificationPassed` / `VerificationFailed` for the ledger, `ExportVerificationPassed` / `ExportVerificationFailed` for exports, `AnchorVerificationPassed` / `AnchorVerificationFailed` for anchors. They carry ids and codes, no entry content.
 - The commands fire them, and so do `IntegrityVerifier`, `EntryVerifier`, `ExportVerifier` and `AnchorVerifier` when you call them yourself. `->withoutEvents()` gives you a verifier that fires none. `CheckpointChainVerifier` fires none of its own, as it is cheap enough to run on every page load; `chronicle:verify --checkpoints-only` does.
 - What a listener throws is reported to your exception handler. The result and the exit code stay the same.
-- A command that crashes, never starts or has nothing to verify fires no event. Keep an alert on the exit code of your scheduled runs as well, for example with `emailOutputOnFailure()`.
+- A command that crashes, never starts, or is given a stream or checkpoint that does not exist fires no event. Keep an alert on the exit code of your scheduled runs as well, for example with `emailOutputOnFailure()`.
 
 See [Events](https://laravel-chronicle.dev/docs/events).
 

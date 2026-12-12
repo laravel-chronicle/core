@@ -16,8 +16,8 @@ readonly class VerificationPassed
 {
     /**
      * @param  int  $checked  Entries checked; checkpoints, for `checkpoints-only`
-     * @param  int|null  $fromSequence  First sequence in the range that was read, null when no entry was
-     * @param  int|null  $toSequence  Last sequence in that range
+     * @param  int|null  $fromSequence  Sequence of the first entry that was read, null when none was
+     * @param  int|null  $toSequence  Last sequence in the range
      * @param  string|null  $runId  The recorded VerificationRun, null outside `chronicle:verify`
      */
     public function __construct(
