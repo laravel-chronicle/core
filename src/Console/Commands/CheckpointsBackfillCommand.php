@@ -32,7 +32,8 @@ final class CheckpointsBackfillCommand extends Command
         $chunkOption = $this->option('chunk');
         $chunk = max(1, (int) $chunkOption);
 
-        $previousId = null;
+        /** @var array<string, string> $previousIds Last checkpoint seen, by stream. */
+        $previousIds = [];
         $updatedCheckpoints = 0;
         $stampedEntries = 0;
 
@@ -45,19 +46,25 @@ final class CheckpointsBackfillCommand extends Command
             ->get();
 
         foreach ($checkpoints as $checkpoint) {
+            // Every stream is a chain of its own, with its own sequence.
+            $stream = $checkpoint->stream;
+            $previousId = $previousIds[$stream] ?? null;
+            $previousIds[$stream] = $checkpoint->id;
+
             /** @var Entry|null $head */
             $head = Chronicle::newEntryQuery()
+                ->where('stream', $stream)
                 ->where('chain_hash', $checkpoint->chain_hash)
                 ->first(['id', 'sequence']);
 
             if ($head === null) {
                 $this->warn("Checkpoint $checkpoint->id: no entry matches its chain_hash; skipping.");
-                $previousId = $checkpoint->id;
 
                 continue;
             }
 
             $entryCount = Chronicle::newEntryQuery()
+                ->where('stream', $stream)
                 ->where('sequence', '<=', $head->sequence)
                 ->count();
 
@@ -82,6 +89,7 @@ final class CheckpointsBackfillCommand extends Command
 
             // Stamp checkpoint_id on this segment's still-unstamped entries, chunked.
             $segment = Chronicle::newEntryQuery()
+                ->where('stream', $stream)
                 ->whereNull('checkpoint_id')
                 ->where('sequence', '<=', $head->sequence);
 
@@ -104,8 +112,6 @@ final class CheckpointsBackfillCommand extends Command
                 }
                 $stampedEntries += $segmentCount;
             }
-
-            $previousId = $checkpoint->id;
         }
 
         $prefix = $dryRun ? '[dry run] ' : '';

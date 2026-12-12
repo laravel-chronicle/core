@@ -76,3 +76,81 @@ it('writes nothing in dry-run mode', function () {
     expect($legacy->head_id)->toBeNull()
         ->and(Entry::query()->whereNull('checkpoint_id')->count())->toBe(3);
 });
+
+/**
+ * Two streams with checkpoints that overlap in sequence and time, and a third
+ * with no checkpoint.
+ */
+function seedStreamsWithCheckpoints(): void
+{
+    $creator = app(CheckpointCreator::class);
+
+    foreach (['default', 'default', 'tenant:1', 'tenant:1', 'tenant:1', 'tenant:2'] as $stream) {
+        recordInStream($stream);
+    }
+
+    $creator->create('default');
+    test()->travel(1)->minutes();
+    $creator->create('tenant:1');
+    test()->travel(1)->minutes();
+
+    foreach (['default', 'tenant:1', 'tenant:1'] as $stream) {
+        recordInStream($stream);
+    }
+
+    $creator->create('default');
+    test()->travel(1)->minutes();
+    $creator->create('tenant:1');
+    recordInStream('default');
+}
+
+/**
+ * Everything the backfill can write.
+ *
+ * @return array{checkpoints: array<string, array<string, mixed>>, entries: array<string, string|null>}
+ */
+function backfilledState(): array
+{
+    return [
+        'checkpoints' => Checkpoint::query()->orderBy('id')->get()
+            ->mapWithKeys(fn (Checkpoint $checkpoint) => [$checkpoint->id => $checkpoint->only(['head_id', 'entry_count', 'previous_checkpoint_id'])])
+            ->all(),
+        'entries' => Entry::query()->orderBy('id')->pluck('checkpoint_id', 'id')->all(),
+    ];
+}
+
+it('leaves checkpoints of several streams that need nothing as they are', function () {
+    seedStreamsWithCheckpoints();
+    $before = backfilledState();
+
+    $this->artisan('chronicle:checkpoints:backfill')
+        ->expectsOutputToContain('0 checkpoint(s) updated, 0 entry(ies) stamped')
+        ->assertSuccessful();
+
+    expect(backfilledState())->toBe($before);
+
+    $this->artisan('chronicle:verify', ['--all-streams' => true])->assertSuccessful();
+    $this->artisan('chronicle:verify', ['--all-streams' => true, '--checkpoints-only' => true])->assertSuccessful();
+});
+
+it('backfills each stream as its own chain', function () {
+    seedStreamsWithCheckpoints();
+    $before = backfilledState();
+
+    DB::table('chronicle_checkpoints')->update(['head_id' => null, 'entry_count' => null, 'previous_checkpoint_id' => null]);
+    DB::table('chronicle_entries')->update(['checkpoint_id' => null]);
+
+    $this->artisan('chronicle:checkpoints:backfill')
+        ->expectsOutputToContain('4 checkpoint(s) updated, 8 entry(ies) stamped')
+        ->assertSuccessful();
+
+    expect(backfilledState())->toBe($before);
+});
+
+it('counts only what needs a backfill in dry-run mode with several streams', function () {
+    seedStreamsWithCheckpoints();
+
+    $this->artisan('chronicle:checkpoints:backfill', ['--dry-run' => true])
+        ->expectsOutputToContain('0 checkpoint(s) updated, 0 entry(ies) stamped')
+        ->assertSuccessful();
+});
