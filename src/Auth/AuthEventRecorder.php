@@ -13,8 +13,11 @@ use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Auth\Events\Verified;
+use Illuminate\Database\DetectsConcurrencyErrors;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
@@ -28,6 +31,8 @@ use Throwable;
  */
 final class AuthEventRecorder
 {
+    use DetectsConcurrencyErrors;
+
     /**
      * The events that can be recorded, and the action of their entries.
      *
@@ -80,9 +85,29 @@ final class AuthEventRecorder
     }
 
     /**
-     * @throws Throwable
+     * Record the event. An entry that cannot be written is reported, and the
+     * request goes on: signing in must not depend on the ledger. Throwing would
+     * not keep anyone out either, as the session is written before Login fires.
+     *
+     * @throws Throwable when a deadlock undid a transaction of the application
      */
     public function record(Login|Logout|Failed|Lockout|PasswordReset|Registered|Verified $event): void
+    {
+        try {
+            $this->write($event);
+        } catch (Throwable $e) {
+            if ($this->undidOpenTransaction($e)) {
+                throw $e;
+            }
+
+            report($e);
+        }
+    }
+
+    /**
+     * @throws Throwable
+     */
+    protected function write(Login|Logout|Failed|Lockout|PasswordReset|Registered|Verified $event): void
     {
         $account = $this->account($event);
 
@@ -97,6 +122,32 @@ final class AuthEventRecorder
             ->subject($account ?? $this->guest())
             ->metadata($this->metadata($event))
             ->commit();
+    }
+
+    /**
+     * Whether the error made the database roll back a transaction that is still
+     * open here, so one of the application. Its work is gone, and going on would
+     * let it commit the rest as if nothing was lost. A transaction on another
+     * connection, as with a dedicated audit database, is not affected.
+     */
+    protected function undidOpenTransaction(Throwable $e): bool
+    {
+        if (! $this->causedByConcurrencyError($e)) {
+            return false;
+        }
+
+        /** @var string|null $connection */
+        $connection = Config::get('chronicle.connection');
+
+        for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof QueryException) {
+                $connection = $cause->getConnectionName();
+
+                break;
+            }
+        }
+
+        return DB::connection($connection)->transactionLevel() > 0;
     }
 
     /**
