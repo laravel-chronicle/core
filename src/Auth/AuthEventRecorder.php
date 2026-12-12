@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Auth;
 
 use Chronicle\Facades\Chronicle;
+use Chronicle\Support\Reference;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Auth\Events\Login;
@@ -47,6 +48,8 @@ final class AuthEventRecorder
      */
     protected const SECRETS = ['password', 'secret', 'token'];
 
+    protected const IDENTIFIER_MAX_LENGTH = 255;
+
     /**
      * The configured events, each with the method that records it.
      *
@@ -81,58 +84,91 @@ final class AuthEventRecorder
      */
     public function record(Login|Logout|Failed|Lockout|PasswordReset|Registered|Verified $event): void
     {
-        if ($event instanceof Failed || $event instanceof Lockout) {
-            return;
-        }
-
         $account = $this->account($event);
 
         // Laravel fires Logout for a guest too. Nobody signed out then.
-        if ($account === null) {
+        if ($event instanceof Logout && $account === null) {
             return;
         }
 
         Chronicle::record()
             ->actor($this->actor($event))
             ->action(self::ACTIONS[$event::class])
-            ->subject($account)
+            ->subject($account ?? $this->guest())
             ->metadata($this->metadata($event))
             ->commit();
     }
 
     /**
-     * The account an event is about. Laravel's docblocks say there always is
-     * one, but a guard fires Logout with null when nobody is signed in.
+     * The account an event is about, null when there is none: a lockout, a
+     * failed login on an unknown account, or a logout while nobody is signed
+     * in, although Laravel's docblock for that one says otherwise.
      */
-    protected function account(Login|Logout|PasswordReset|Registered|Verified $event): mixed
+    protected function account(Login|Logout|Failed|Lockout|PasswordReset|Registered|Verified $event): mixed
     {
-        return $event->user;
+        return $event instanceof Lockout ? null : $event->user;
     }
 
     /**
      * Who did it. A login or logout is the act of the account itself, whoever
-     * the guard still holds. The other events are also fired for an account by
-     * someone else, such as an administrator who registers a colleague.
+     * the guard still holds. A refused login is the act of a guest: whoever
+     * typed the password did not prove to be the account. The other events are
+     * also fired for an account by someone else, such as an administrator who
+     * registers a colleague.
      */
-    protected function actor(Login|Logout|PasswordReset|Registered|Verified $event): mixed
+    protected function actor(Login|Logout|Failed|Lockout|PasswordReset|Registered|Verified $event): mixed
     {
-        if ($event instanceof Login || $event instanceof Logout) {
-            return $event->user;
-        }
+        return match (true) {
+            $event instanceof Failed, $event instanceof Lockout => $this->guest(),
+            $event instanceof Login, $event instanceof Logout => $event->user,
+            default => Auth::user() ?? $event->user,
+        };
+    }
 
-        return Auth::user() ?? $event->user;
+    protected function guest(): Reference
+    {
+        return new Reference('guest', 'guest');
     }
 
     /**
      * @return array<string, mixed>
      */
-    protected function metadata(Login|Logout|PasswordReset|Registered|Verified $event): array
+    protected function metadata(Login|Logout|Failed|Lockout|PasswordReset|Registered|Verified $event): array
     {
         return match (true) {
             $event instanceof Login => ['guard' => $event->guard, 'remember' => (bool) $event->remember],
             $event instanceof Logout => ['guard' => $event->guard],
+            $event instanceof Failed => [
+                'guard' => $event->guard,
+                ...$this->typed(fn (string $field): mixed => $event->credentials[$field] ?? null),
+            ],
+            $event instanceof Lockout => $this->typed(fn (string $field): mixed => $event->request->input($field)),
             default => [],
         };
+    }
+
+    /**
+     * What was typed in the configured login fields. Anything but text or a
+     * number is left out, and so is the key when nothing remains. Bytes that
+     * are not valid UTF-8 are replaced: they cannot be written to the ledger,
+     * and would keep the attempt out of it.
+     *
+     * @param  callable(string): mixed  $read
+     * @return array{identifiers?: non-empty-array<string, string>}
+     */
+    protected function typed(callable $read): array
+    {
+        $identifiers = [];
+
+        foreach ($this->identifiers() as $field) {
+            $value = $read($field);
+
+            if (is_string($value) || is_int($value) || is_float($value)) {
+                $identifiers[$field] = mb_substr(mb_scrub((string) $value, 'UTF-8'), 0, self::IDENTIFIER_MAX_LENGTH, 'UTF-8');
+            }
+        }
+
+        return $identifiers === [] ? [] : ['identifiers' => $identifiers];
     }
 
     /**
