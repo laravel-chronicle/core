@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Doctor;
 
 use Chronicle\Contracts\DoctorCheck;
+use Chronicle\Doctor\Checks\CheckpointsCheck;
 use Chronicle\Doctor\Checks\DatabaseCheck;
 use Chronicle\Doctor\Checks\SigningCheck;
 use Illuminate\Contracts\Container\Container;
@@ -27,6 +28,7 @@ final readonly class Doctor
     public const CHECKS = [
         'Database' => DatabaseCheck::class,
         'Signing' => SigningCheck::class,
+        'Checkpoints' => CheckpointsCheck::class,
     ];
 
     protected const OTHER = 'Other checks';
