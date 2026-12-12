@@ -143,7 +143,9 @@ it('passes on an error that ended the transaction of the application', function 
 
         public function process(PendingEntry $entry): PendingEntry
         {
-            DB::connection()->setPdo(DB::connection()->getPdo());
+            $pdo = DB::connection()->getPdo();
+            $pdo->rollBack();
+            DB::connection()->setPdo($pdo);
 
             throw new RuntimeException('server has gone away');
         }
