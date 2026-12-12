@@ -14,7 +14,8 @@
       "avatar_url": "https://avatars.githubusercontent.com/u/69423861?v=4",
       "profile": "https://poornachandradinesh.netlify.app/",
       "contributions": [
-        "code"
+        "code",
+        "test"
       ]
     },
     {
@@ -57,7 +58,9 @@
       "avatar_url": "https://avatars.githubusercontent.com/u/49254767?v=4",
       "profile": "http://www.google.com/ping?sitemap=https://github.com/ShejaEddy",
       "contributions": [
-        "code"
+        "code",
+        "bug",
+        "test"
       ]
     },
     {
@@ -66,7 +69,9 @@
       "avatar_url": "https://avatars.githubusercontent.com/u/7163152?v=4",
       "profile": "https://github.com/joelbutcher",
       "contributions": [
-        "code"
+        "code",
+        "doc",
+        "test"
       ]
     },
     {
@@ -76,7 +81,9 @@
       "profile": "http://www.skylundy.io",
       "contributions": [
         "code",
-        "ideas"
+        "ideas",
+        "bug",
+        "test"
       ]
     },
     {
@@ -86,7 +93,10 @@
       "profile": "https://github.com/Jaspur",
       "contributions": [
         "code",
-        "bug"
+        "bug",
+        "doc",
+        "infra",
+        "test"
       ]
     },
     {
@@ -95,7 +105,8 @@
       "avatar_url": "https://avatars.githubusercontent.com/u/269947085?v=4",
       "profile": "https://github.com/halyna-tech",
       "contributions": [
-        "code"
+        "code",
+        "test"
       ]
     },
     {
@@ -113,7 +124,45 @@
       "avatar_url": "https://avatars.githubusercontent.com/u/824855?v=4",
       "profile": "https://github.com/hackable",
       "contributions": [
-        "code"
+        "code",
+        "doc",
+        "test"
+      ]
+    },
+    {
+      "login": "bloodykheeng",
+      "name": "bloody kheeng",
+      "avatar_url": "https://avatars.githubusercontent.com/u/69955065?v=4",
+      "profile": "https://kheeng.vercel.app",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "ylynfatt",
+      "name": "Yannick Lyn Fatt",
+      "avatar_url": "https://avatars.githubusercontent.com/u/19831?v=4",
+      "profile": "https://www.yannicklynfatt.com",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "JonathanWebNL",
+      "name": "JonathanWebNL",
+      "avatar_url": "https://avatars.githubusercontent.com/u/24669267?v=4",
+      "profile": "https://github.com/JonathanWebNL",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "NimaAzizii",
+      "name": "Nima__Azizii",
+      "avatar_url": "https://avatars.githubusercontent.com/u/133966281?v=4",
+      "profile": "https://github.com/NimaAzizii",
+      "contributions": [
+        "ideas"
       ]
     }
   ]
