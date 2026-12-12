@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Support;
 
 use Chronicle\Contracts\ReferenceResolver;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Config;
 use InvalidArgumentException;
@@ -18,6 +19,7 @@ use InvalidArgumentException;
  *  - Eloquent models
  *  - Scalar values
  *  - Objects with id property
+ *  - Other Authenticatable objects, by their auth identifier
  *
  * A model's type is its class name, or its morph alias when
  * `chronicle.references.use_morph_map` is on.
@@ -49,6 +51,14 @@ final class DefaultReferenceResolver implements ReferenceResolver
                 $value::class,
                 $id,
             );
+        }
+
+        if ($value instanceof Authenticatable) {
+            $identifier = $value->getAuthIdentifier();
+
+            if (is_int($identifier) || (is_string($identifier) && $identifier !== '')) {
+                return new Reference($value::class, (string) $identifier);
+            }
         }
 
         throw new InvalidArgumentException(

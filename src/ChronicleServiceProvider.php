@@ -60,6 +60,7 @@ use Chronicle\Signing\SigningProviderFactory;
 use Chronicle\Storage\DriverResolver;
 use Chronicle\Storage\QueuedDriver;
 use Chronicle\Support\CanonicalPayloadSerializer;
+use Chronicle\Support\ConfigFlag;
 use Chronicle\Support\DefaultReferenceLookup;
 use Chronicle\Support\DefaultReferenceResolver;
 use Chronicle\Verification\ExportChainVerifier;
@@ -322,7 +323,7 @@ final class ChronicleServiceProvider extends ServiceProvider
      */
     protected function registerAuthEventListeners(): void
     {
-        if (! Config::boolean('chronicle.auth_events.enabled', false)) {
+        if (! ConfigFlag::enabled('chronicle.auth_events.enabled')) {
             return;
         }
 
@@ -359,7 +360,7 @@ final class ChronicleServiceProvider extends ServiceProvider
             __DIR__.'/../resources/views' => resource_path('views/vendor/chronicle'),
         ], 'chronicle-views');
 
-        if (Config::boolean('chronicle.ui.enabled', false)) {
+        if (ConfigFlag::enabled('chronicle.ui.enabled')) {
             $this->loadRoutesFrom(__DIR__.'/../routes/ui.php');
         }
     }
