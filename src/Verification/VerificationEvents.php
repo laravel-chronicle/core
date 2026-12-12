@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Chronicle\Verification;
 
+use Chronicle\Events\ExportVerificationFailed;
+use Chronicle\Events\ExportVerificationPassed;
 use Chronicle\Events\VerificationFailed;
 use Chronicle\Events\VerificationPassed;
+use Chronicle\Streams\StreamName;
 use Illuminate\Support\Facades\Event;
 use Throwable;
+use WeakMap;
 
 /**
  * Builds and fires the verification events.
@@ -16,6 +20,25 @@ use Throwable;
  */
 final class VerificationEvents
 {
+    /**
+     * The verifiers that fire nothing. Kept here as some of them are readonly
+     * classes, which cannot be copied with a property changed on PHP 8.2.
+     *
+     * @var WeakMap<object, true>|null
+     */
+    private static ?WeakMap $silent = null;
+
+    public static function silence(object $verifier): void
+    {
+        self::$silent ??= new WeakMap;
+        self::$silent[$verifier] = true;
+    }
+
+    public static function isSilent(object $verifier): bool
+    {
+        return isset(self::$silent[$verifier]);
+    }
+
     /**
      * Fire an event without letting a listener get in the way: what it throws
      * is reported. A broken alert must not hide the result it was about, nor
@@ -94,6 +117,24 @@ final class VerificationEvents
             checkpointId: null,
             fromSequence: $entry?->sequence,
             toSequence: $entry?->sequence,
+        );
+    }
+
+    /**
+     * The event for the result of verifying the export at a path.
+     */
+    public static function forExport(ExportVerificationResult $result, string $path): ExportVerificationPassed|ExportVerificationFailed
+    {
+        if (! $result->isValid()) {
+            return new ExportVerificationFailed(path: $path, failureCode: $result->failureCode() ?? 'unknown');
+        }
+
+        return new ExportVerificationPassed(
+            path: $path,
+            stream: $result->stream() ?? StreamName::DEFAULT,
+            entryCount: $result->entryCount() ?? 0,
+            datasetHash: $result->datasetHash() ?? '',
+            chainHead: $result->chainHead(),
         );
     }
 }

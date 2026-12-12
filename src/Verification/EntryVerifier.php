@@ -18,9 +18,7 @@ use JsonException;
  */
 final class EntryVerifier
 {
-    use ComparesEntryColumns;
-
-    protected bool $events = true;
+    use ComparesEntryColumns, FiresVerificationEvents;
 
     public function __construct(
         protected readonly CanonicalPayloadSerializer $serializer,
@@ -30,26 +28,13 @@ final class EntryVerifier
     }
 
     /**
-     * A verifier that fires no events. The verifier it is called on is unchanged.
-     */
-    public function withoutEvents(): static
-    {
-        $verifier = clone $this;
-        $verifier->events = false;
-
-        return $verifier;
-    }
-
-    /**
      * @throws JsonException
      */
     public function verify(string $id): EntryVerificationResult
     {
         $result = $this->check($id);
 
-        if ($this->events) {
-            VerificationEvents::fire(VerificationEvents::forEntry($result));
-        }
+        $this->fire(VerificationEvents::forEntry($result));
 
         return $result;
     }

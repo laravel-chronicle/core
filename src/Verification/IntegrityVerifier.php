@@ -27,7 +27,7 @@ use JsonException;
  */
 final class IntegrityVerifier
 {
-    use ComparesEntryColumns, VerifiesCheckpointSignature;
+    use ComparesEntryColumns, FiresVerificationEvents, VerifiesCheckpointSignature;
 
     protected CanonicalPayloadSerializer $serializer;
 
@@ -36,8 +36,6 @@ final class IntegrityVerifier
     protected KeyRing $keyRing;
 
     protected string $stream = StreamName::DEFAULT;
-
-    protected bool $events = true;
 
     public function __construct(
         CanonicalPayloadSerializer $serializer,
@@ -56,19 +54,8 @@ final class IntegrityVerifier
      */
     public function forStream(string $stream): static
     {
-        $verifier = clone $this;
+        $verifier = $this->copy();
         $verifier->stream = StreamName::validate($stream);
-
-        return $verifier;
-    }
-
-    /**
-     * A verifier that fires no events. The verifier it is called on is unchanged.
-     */
-    public function withoutEvents(): static
-    {
-        $verifier = clone $this;
-        $verifier->events = false;
 
         return $verifier;
     }
@@ -286,9 +273,7 @@ final class IntegrityVerifier
      */
     protected function announce(VerificationResult $result, VerificationScope $scope): VerificationResult
     {
-        if ($this->events) {
-            VerificationEvents::fire(VerificationEvents::forResult($result, $scope, $this->stream));
-        }
+        $this->fire(VerificationEvents::forResult($result, $scope, $this->stream));
 
         return $result;
     }
