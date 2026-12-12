@@ -17,6 +17,7 @@ use Chronicle\Verification\AnchorVerifier;
 use Chronicle\Verification\CheckpointChainVerifier;
 use Chronicle\Verification\EntryVerifier;
 use Chronicle\Verification\IntegrityVerifier;
+use Chronicle\Verification\PrunedStream;
 use Chronicle\Verification\VerificationEvents;
 use Chronicle\Verification\VerificationFailure;
 use Chronicle\Verification\VerificationResult;
@@ -578,7 +579,16 @@ final class VerifyEntryCommand extends Command
         };
 
         if ($failed) {
-            $this->warn('A verification failed since the last full pass; running full verification.');
+            // A pruned stream cannot pass a walk from its start any more, and
+            // the failure would hold for good: everything that is left is
+            // verified instead, when a checkpoint is left to hold it against.
+            $pruned = new PrunedStream($this->stream);
+            $completeFrom = $pruned->completeFrom();
+            $oldest = $completeFrom === null ? null : $pruned->oldestCheckpointFrom($completeFrom);
+
+            $this->warn($oldest === null
+                ? 'A verification failed since the last full pass; running full verification.'
+                : "A verification failed since the last full pass, and entries before sequence $completeFrom are gone; verifying everything that is left.");
 
             // The walk reads entries and checkpoints, not anchors. When what
             // failed was an anchor check, passing without it would leave a
@@ -594,7 +604,9 @@ final class VerifyEntryCommand extends Command
                 }
             }
 
-            return $this->verifyLedger($verifier);
+            return $oldest === null
+                ? $this->verifyLedger($verifier)
+                : $this->reportIncremental($verifier->verifyRemaining($oldest, (int) $completeFrom), 'resume');
         }
 
         if ($this->resumePoint === null) {

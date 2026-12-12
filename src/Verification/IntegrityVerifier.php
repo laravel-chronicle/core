@@ -133,6 +133,62 @@ final class IntegrityVerifier
     }
 
     /**
+     * Verify everything that is left of a pruned stream: the entries up to the
+     * checkpoint have to end at the chain hash it signed, then those after it
+     * are verified as in verifyFrom().
+     *
+     * The entry after a gap cannot be tied to the one before it, which is gone.
+     * Gaps are accepted up to $completeFrom only.
+     *
+     * @internal
+     *
+     * @param  Checkpoint  $checkpoint  The oldest one whose last entry is still there
+     * @param  int  $completeFrom  The sequence from which no entry may be missing
+     *
+     * @throws JsonException
+     */
+    public function verifyRemaining(Checkpoint $checkpoint, int $completeFrom): VerificationResult
+    {
+        return $this->announce($this->walkRemaining($checkpoint, $completeFrom), VerificationScope::FromCheckpoint);
+    }
+
+    /**
+     * @throws JsonException
+     */
+    protected function walkRemaining(Checkpoint $checkpoint, int $completeFrom): VerificationResult
+    {
+        $after = $this->walkFrom($checkpoint, null);
+
+        // Its signature first: it is what the entries before it are held against.
+        if ($after->hasFailed() && $after->failureSequence() === null) {
+            return $after;
+        }
+
+        $before = $this->walk(
+            previousChain: ChainHasher::genesis($this->stream),
+            afterSequence: 0,
+            onProgress: null,
+            throughSequence: (int) Chronicle::newEntryQuery()
+                ->where('stream', $this->stream)
+                ->where('chain_hash', $checkpoint->chain_hash)
+                ->firstOrFail(['sequence'])
+                ->sequence,
+            expectedEndingChain: $checkpoint->chain_hash,
+            completeFrom: $completeFrom,
+        );
+
+        if ($before->hasFailed() || $after->hasFailed()) {
+            return $before->hasFailed() ? $before : $after;
+        }
+
+        $result = new VerificationResult;
+        $result->covering((int) $before->fromSequence(), $after->toSequence() ?? (int) $before->toSequence());
+        $result->success($before->checked() + $after->checked());
+
+        return $result;
+    }
+
+    /**
      * Verify a bounded segment of the ledger: entries with sequence in
      * (afterSequence, throughSequence), recomputed from a trusted starting
      * chain hash and required to end exactly at $expectedEndingChain. Reuses the
@@ -280,6 +336,7 @@ final class IntegrityVerifier
 
     /**
      * @param  callable(int $processed): void|null  $onProgress
+     * @param  int  $completeFrom  Entries may be missing before this sequence
      *
      * @throws JsonException
      */
@@ -289,6 +346,7 @@ final class IntegrityVerifier
         ?callable $onProgress,
         ?int $throughSequence = null,
         ?string $expectedEndingChain = null,
+        int $completeFrom = 0,
     ): VerificationResult {
         $count = 0;
         $result = new VerificationResult;
@@ -335,10 +393,12 @@ final class IntegrityVerifier
                 return $result;
             }
 
-            // Chain verification
+            // Chain verification. After a gap left by pruning there is nothing
+            // to compute it from; the entries that follow build on it.
+            $afterGap = $sequence <= $completeFrom && $sequence !== ($lastSequence ?? $afterSequence) + 1;
             $expectedChain = $this->chainHasher->hash($previousChain, $payloadHash);
 
-            if (! hash_equals($expectedChain, (string) $entry->chain_hash)) {
+            if (! $afterGap && ! hash_equals($expectedChain, (string) $entry->chain_hash)) {
                 $result->fail(VerificationFailure::ChainHashMismatch->value, $entry->id, $sequence);
 
                 return $result;
