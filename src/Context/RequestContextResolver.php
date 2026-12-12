@@ -48,17 +48,26 @@ class RequestContextResolver extends AbstractContextResolver
 
         $userAgent = $this->request->userAgent();
 
-        if (is_string($userAgent) && strlen($userAgent) > self::USER_AGENT_MAX_LENGTH) {
-            $userAgent = substr($userAgent, 0, self::USER_AGENT_MAX_LENGTH);
+        if (is_string($userAgent)) {
+            $userAgent = mb_strcut($this->scrub($userAgent), 0, self::USER_AGENT_MAX_LENGTH, 'UTF-8');
         }
 
         return [
             'ip_address' => $this->request->ip(),
             'user_agent' => $userAgent,
-            'url' => $this->sanitizeUrl($this->request->fullUrl()),
+            'url' => $this->scrub($this->sanitizeUrl($this->request->fullUrl())),
             'method' => $this->request->method(),
-            'request_id' => $requestId,
+            'request_id' => is_string($requestId) ? $this->scrub($requestId) : $requestId,
         ];
+    }
+
+    /**
+     * Replace bytes that are not valid UTF-8. They cannot be written to the
+     * ledger, so a client sending one would keep its own entry out of it.
+     */
+    protected function scrub(string $value): string
+    {
+        return mb_scrub($value, 'UTF-8');
     }
 
     protected function isRunningInConsole(): bool

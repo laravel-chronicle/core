@@ -118,3 +118,11 @@ it('returns null from model() for an unknown or non-model class', function () {
     expect($lookup->model('App\\Models\\Ghost', '1'))->toBeNull()
         ->and($lookup->model('system', 'system'))->toBeNull();
 });
+
+it('labels the guest reference as Guest', function () {
+    $lookup = new DefaultReferenceLookup;
+
+    expect($lookup->label('guest', 'guest'))->toBe('Guest')
+        // An application may have guests of its own, in a hotel for example.
+        ->and($lookup->label('guest', '42'))->toBe('Guest #42');
+});

@@ -87,6 +87,11 @@ final class DefaultReferenceLookup implements ReferenceLookup
             return 'System';
         }
 
+        // Only Chronicle's own guest: a `guest` type with another id is the application's.
+        if ($type === 'guest' && $id === 'guest') {
+            return 'Guest';
+        }
+
         $human = Str::headline(class_basename($class ?? $type));
 
         return $id === '' ? $human : "$human #$id";

@@ -7,7 +7,9 @@ namespace Chronicle\Encryption;
 use Chronicle\Exceptions\EncryptionException;
 use Chronicle\Support\MorphTypes;
 use Exception;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\UniqueConstraintViolationException;
 
 /**
  * Owns the per-subject DEK lifecycle: get-or-create (wrap + persist),
@@ -56,31 +58,58 @@ final class SubjectKeyManager
         $row = $this->find($subjectType, $subjectId);
 
         if ($row !== null) {
-            // Capture into a local so the null-narrowing survives the
-            // provider() method call below (PHPStan re-widens magic-property
-            // re-reads to string|null otherwise).
-            $wrapped = $row->wrapped_dek;
-
-            if ($row->isErased() || $wrapped === null) {
-                throw EncryptionException::subjectErased($subjectType, $subjectId);
-            }
-
-            return $this->remember($cacheKey, $this->kek->provider()->unwrap($wrapped));
+            return $this->remember($cacheKey, $this->unwrapRow($row, $subjectType, $subjectId));
         }
 
         $provider = $this->kek->provider();
         $dek = random_bytes(SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES);
 
-        SubjectKey::create([
+        $attributes = [
             'subject_type' => $subjectType,
             'subject_id' => $subjectId,
             'wrapped_dek' => $provider->wrap($dek),
             'kek_id' => $provider->kekId(),
             'status' => 'active',
             'created_at' => now(),
-        ]);
+        ];
+
+        try {
+            // In a savepoint of its own: on PostgreSQL the failed insert would
+            // otherwise end the transaction of the entry.
+            (new SubjectKey)->getConnection()->transaction(fn () => SubjectKey::create($attributes));
+        } catch (UniqueConstraintViolationException $e) {
+            // Another writer created the subject's key since the look-up above.
+            // There is one key per subject, so use theirs. The locking read sees
+            // it also under MySQL's REPEATABLE READ, where a plain one would not.
+            $row = $this->find($subjectType, $subjectId, lock: true);
+
+            if ($row === null) {
+                throw $e;
+            }
+
+            return $this->remember($cacheKey, $this->unwrapRow($row, $subjectType, $subjectId));
+        }
 
         return $this->remember($cacheKey, $dek);
+    }
+
+    /**
+     * The plaintext DEK in a key row. Throws if the subject has been erased.
+     *
+     * @throws Exception
+     */
+    protected function unwrapRow(SubjectKey $row, string $subjectType, string $subjectId): string
+    {
+        // Capture into a local so the null-narrowing survives the provider()
+        // method call below (PHPStan re-widens magic-property re-reads to
+        // string|null otherwise).
+        $wrapped = $row->wrapped_dek;
+
+        if ($row->isErased() || $wrapped === null) {
+            throw EncryptionException::subjectErased($subjectType, $subjectId);
+        }
+
+        return $this->kek->provider()->unwrap($wrapped);
     }
 
     /**
@@ -184,9 +213,9 @@ final class SubjectKeyManager
      * under one name reads as erased under the other; otherwise the row under
      * the exact type, then the one under the other name.
      */
-    protected function find(string $subjectType, string $subjectId): ?SubjectKey
+    protected function find(string $subjectType, string $subjectId, bool $lock = false): ?SubjectKey
     {
-        $rows = $this->rows($subjectType, $subjectId);
+        $rows = $this->rows($subjectType, $subjectId, $lock);
 
         return $rows->first(fn (SubjectKey $row) => $row->isErased())
             ?? $rows->firstWhere('subject_type', $subjectType)
@@ -198,11 +227,12 @@ final class SubjectKeyManager
      *
      * @return Collection<int, SubjectKey>
      */
-    protected function rows(string $subjectType, string $subjectId): Collection
+    protected function rows(string $subjectType, string $subjectId, bool $lock = false): Collection
     {
         return SubjectKey::query()
             ->whereIn('subject_type', MorphTypes::variants($subjectType))
             ->where('subject_id', $subjectId)
+            ->when($lock, fn (Builder $query) => $query->sharedLock())
             ->get();
     }
 
