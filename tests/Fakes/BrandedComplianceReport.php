@@ -28,7 +28,7 @@ class BrandedComplianceReport extends ComplianceReport
         ?Carbon $to,
         string $stream = StreamName::DEFAULT,
     ): string {
-        return str_replace('<h1>', '<p>ACME Inc.</p><h1>', parent::renderHtml(
+        return str_replace('<h1>', "<p>ACME Inc., {$generatedAt->format('H:i:s e')}</p><h1>", parent::renderHtml(
             $entryCount, $chainHead, $firstEntryId, $lastEntryId, $signedData, $reportHash,
             $signature, $algorithm, $keyId, $generatedAt, $from, $to, $stream,
         ));

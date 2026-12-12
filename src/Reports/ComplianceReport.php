@@ -56,7 +56,21 @@ class ComplianceReport
         $fromCarbon = $from instanceof Carbon ? $from : ($from !== null ? Carbon::instance($from) : null);
         $toCarbon = $to instanceof Carbon ? $to : ($to !== null ? Carbon::instance($to) : null);
 
-        $html = $this->render($signedData, $signature, $algorithm, $keyId);
+        $html = $this->renderHtml(
+            entryCount: $entryCount,
+            chainHead: $chainHead,
+            firstEntryId: $firstEntryId,
+            lastEntryId: $lastEntryId,
+            signedData: $signedData,
+            reportHash: $reportHash,
+            signature: $signature,
+            algorithm: $algorithm,
+            keyId: $keyId,
+            generatedAt: $generatedAt,
+            from: $fromCarbon,
+            to: $toCarbon,
+            stream: $stream,
+        );
 
         $result = new ComplianceReportResult(
             entryCount: $entryCount,
@@ -80,8 +94,10 @@ class ComplianceReport
     }
 
     /**
-     * The page of a report, from the data that is signed. A generated report
-     * is rendered this way too, so it can be rebuilt from what it shows.
+     * The page of a report again, from the data that is signed. ReportVerifier
+     * compares it with the file, so it has to be the page generate() wrote.
+     *
+     * A class that signs other data has to override this method as well.
      *
      * @throws InvalidArgumentException when the data is not that of a report
      */
@@ -110,7 +126,7 @@ class ComplianceReport
             signature: $signature,
             algorithm: $algorithm,
             keyId: $keyId,
-            generatedAt: $generatedAt,
+            generatedAt: $generatedAt->setTimezone('UTC'),
             from: $this->signedDate($data, 'from'),
             to: $this->signedDate($data, 'to'),
             stream: array_key_exists('stream', $data) ? (string) $this->signedString($data, 'stream') : StreamName::DEFAULT,
@@ -228,6 +244,13 @@ class ComplianceReport
         }
     }
 
+    /**
+     * A class with a page of its own can have it verified when the page shows
+     * nothing but these values, with dates no finer than a second and zones as
+     * offsets, and keeps three things as they are here: the rows of the table,
+     * the signed data and the signature block. Reports made with an earlier
+     * layout don't verify with a new one.
+     */
     protected function renderHtml(
         int $entryCount,
         ?string $chainHead,

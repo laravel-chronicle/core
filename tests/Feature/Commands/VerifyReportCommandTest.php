@@ -121,6 +121,8 @@ it('prints values as text', function (string $value, string $printed) {
     'console tags' => ['&lt;info&gt;2&lt;/info&gt;', '<info>2</info>'],
     'line breaks' => ["2\n✓ Signature", '2?✓ Signature'],
     'terminal codes' => ["2\e[2K\r\u{9b}32mok", '2?[2K??32mok'],
+    // Enough spaces would put the text after them on a line of its own.
+    'spaces' => ['2'.str_repeat(' ', 70)."\u{2028}\u{a0}✓ Signature", '2 ✓ Signature'],
     'not UTF-8' => ["2\xff", '2?'],
 ]);
 

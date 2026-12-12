@@ -6,6 +6,7 @@ namespace Chronicle\Reports;
 
 use Chronicle\Exceptions\UnknownSigningKeyException;
 use Chronicle\Signing\KeyRing;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 /**
@@ -79,7 +80,7 @@ class ReportVerifier
 
     protected function checkSignature(string $reportHash, string $signature, string $algorithm, ?string $keyId): ReportCheck
     {
-        $key = $algorithm.', '.($keyId === null ? 'no key id' : "key $keyId");
+        $key = $this->short($algorithm).', '.($keyId === null ? 'no key id' : 'key '.$this->short($keyId));
 
         try {
             $provider = $this->keyRing->resolve($algorithm, $keyId);
@@ -108,12 +109,12 @@ class ReportVerifier
             if (! isset($shown[$label])) {
                 $differences[] = "$label is not on the page";
             } elseif ($shown[$label] !== $value) {
-                $differences[] = "$label is $shown[$label] on the page, $value in the signed data";
+                $differences[] = "$label is {$this->short($shown[$label])} on the page, {$this->short($value)} in the signed data";
             }
         }
 
         foreach (array_diff_key($shown, $signed) as $label => $value) {
-            $differences[] = "$label is on the page, but not in the signed data";
+            $differences[] = $this->short((string) $label).' is on the page, but not in the signed data';
         }
 
         return $differences;
@@ -151,6 +152,11 @@ class ReportVerifier
     private function text(string $html): string
     {
         return html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML401, 'UTF-8');
+    }
+
+    private function short(string $text): string
+    {
+        return Str::limit($text, 100);
     }
 
     private function notAReport(string $reason): ReportVerificationResult

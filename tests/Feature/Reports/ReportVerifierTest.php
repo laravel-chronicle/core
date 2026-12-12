@@ -415,3 +415,20 @@ it('reads no entries', function () {
 
     expect(DB::getQueryLog())->toBe([]);
 });
+
+it('cuts long text of the report in the details', function () {
+    generateReport($this->path);
+    $long = str_repeat('é', 500);
+    editReport($this->path, [
+        'Entry count</th><td>2<' => "Entry count</th><td>$long<",
+        '<tr><th class="label">Period</th>' => "<tr><th class=\"label\">$long</th><td>x</td></tr><tr><th class=\"label\">Period</th>",
+        '</b> chronicle-dev-key' => "</b> $long",
+    ]);
+    $cut = str_repeat('é', 100).'...';
+
+    $result = verifyReport($this->path);
+
+    expect($result->check(ReportCheckType::Values)?->detail)
+        ->toBe("Entry count is $cut on the page, 2 in the signed data; $cut is on the page, but not in the signed data")
+        ->and($result->check(ReportCheckType::Signature)?->detail)->toBe("no key for ed25519, key $cut in the key ring");
+});

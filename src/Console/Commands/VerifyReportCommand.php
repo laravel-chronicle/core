@@ -105,6 +105,8 @@ final class VerifyReportCommand extends Command
      */
     private function plain(string $text): string
     {
-        return OutputFormatter::escape((string) preg_replace('/\p{C}/u', '?', mb_scrub($text, 'UTF-8')));
+        $text = (string) preg_replace('/\p{C}/u', '?', mb_scrub($text, 'UTF-8'));
+
+        return OutputFormatter::escape((string) preg_replace('/\p{Z}+/u', ' ', $text));
     }
 }

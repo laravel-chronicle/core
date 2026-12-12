@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Chronicle\Reports\ComplianceReportResult;
+use Chronicle\Tests\Fakes\ComplianceReportWithOwnData;
+use Chronicle\Tests\Fakes\PreciseComplianceReport;
 use Illuminate\Support\Carbon;
 
 it('constructs a ComplianceReportResult and exposes its properties', function () {
@@ -215,3 +217,21 @@ it('refuses signed data that is not a report', function (string $signedData) {
     'no date' => ['{"generated_at":null,"entry_count":3,"first_entry_id":null,"last_entry_id":null,"chain_head":null,"from":null,"to":null}'],
     'a relative date' => ['{"generated_at":"2026-12-12T20:00:37+00:00","entry_count":3,"first_entry_id":null,"last_entry_id":null,"chain_head":null,"from":"yesterday","to":null}'],
 ]);
+
+it('generates the report of a class that signs data of its own', function () {
+    $result = app(ComplianceReportWithOwnData::class)->generate(storage_path('chronicle-report-'.Str::uuid().'.html'));
+
+    expect($result->reportHash)->toBe(hash('sha256', (string) reportSignedData($result->html)))
+        ->and((string) reportSignedData($result->html))->toContain('"entries":0');
+});
+
+it('gives the dates it was called with to a class that renders its own page', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 10:11:12.345', 'UTC'));
+
+    $result = app(PreciseComplianceReport::class)->generate(
+        storage_path('chronicle-report-'.Str::uuid().'.html'),
+        from: Carbon::parse('2026-01-01', 'Europe/Athens'),
+    );
+
+    expect($result->html)->toContain('<p>10:11:12.345 UTC, from Europe/Athens</p>');
+});
