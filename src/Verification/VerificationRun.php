@@ -115,22 +115,36 @@ class VerificationRun extends Model
     }
 
     /**
-     * Whether an anchor check of the stream failed and no walk of the whole
-     * stream has passed since. A failed anchor check is recorded after the
-     * pass of the walk it followed, so a walk that passes with its anchors
-     * found bad again is still followed by a failure here.
+     * The failed anchor checks of the stream that no passed walk of the whole
+     * stream has followed, newest first; empty when none is outstanding.
+     *
+     * A failed anchor check is recorded after the pass of the walk it
+     * followed, so a walk that passes with its anchors found bad again is
+     * still followed by a failure here.
+     *
+     * @return list<self>
      */
-    public static function anchorCheckFailedSinceFullPass(string $stream): bool
+    public static function anchorFailuresSinceFullPass(string $stream): array
     {
-        $latest = self::query()
+        $runs = self::query()
             ->forStream($stream)
             ->where(fn (Builder $q) => $q
                 ->where(fn (Builder $failed) => $failed->where('mode', self::MODE_ANCHORS)->where('status', self::STATUS_FAILED))
                 ->orWhere(fn (Builder $passed) => $passed->whereIn('mode', self::RESUMABLE_MODES)->where('status', self::STATUS_PASSED)))
             ->latestFirst()
-            ->first();
+            ->cursor();
 
-        return $latest !== null && ! $latest->isPassed();
+        $failures = [];
+
+        foreach ($runs as $run) {
+            if ($run->isPassed()) {
+                break;
+            }
+
+            $failures[] = $run;
+        }
+
+        return $failures;
     }
 
     public function isPassed(): bool
