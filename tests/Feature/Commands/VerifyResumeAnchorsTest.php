@@ -10,6 +10,7 @@ use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Entry\Entry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Verification\VerificationRun;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 
@@ -427,3 +428,99 @@ it('checks the anchors when a checkpoint mode falls back to full verification', 
     'since the last checkpoint' => [['--since-last-checkpoint' => true]],
     'from a checkpoint' => [['--from-checkpoint' => '@first']],
 ]);
+
+it('stops at a checkpoint without an entry count before a later one', function () {
+    $first = resumeSegment();
+    $late = resumeSegment(anchored: false);
+
+    // From before the backfill, and its anchor no longer matches. PostgreSQL
+    // sorts null last: the check would stop at the late checkpoint instead.
+    DB::table('chronicle_checkpoints')->where('id', $first->id)->update(['head_id' => null, 'entry_count' => null]);
+    DB::table('chronicle_checkpoint_anchors')->where('checkpoint_id', $first->id)->update(['proof' => str_repeat('0', 64)]);
+
+    $this->artisan('chronicle:verify', ['--anchors' => true])->assertExitCode(1);
+
+    expect(Chronicle::lastVerification()?->failure_id)->toBe($first->id);
+
+    app(CheckpointAnchorer::class)->anchor($late, 'null');
+
+    $this->artisan('chronicle:verify', ['--resume' => true])
+        ->expectsOutput('Anchor verification failed.')
+        ->assertExitCode(1);
+});
+
+it('starts at the failed checkpoint when it lies before the resume point', function () {
+    resumeSegment();
+    $this->artisan('chronicle:verify')->assertSuccessful();
+
+    // Two late anchors: the walk's pass points at the second, the check stopped at the first.
+    $first = resumeSegment(anchored: false);
+    $second = resumeSegment(anchored: false);
+
+    $this->artisan('chronicle:verify', ['--resume' => true, '--anchors' => true])->assertExitCode(1);
+
+    app(CheckpointAnchorer::class)->anchor($second, 'null');
+
+    $this->artisan('chronicle:verify', ['--resume' => true, '--anchors' => true])
+        ->expectsOutput('Anchor verification failed.')
+        ->assertExitCode(1);
+
+    expect(Chronicle::lastVerification()?->failure_id)->toBe($first->id);
+});
+
+it('checks every anchor when only one of the failed checks can be placed', function (array $options) {
+    resumeSegment(anchored: false);
+    $last = resumeSegment();
+    $this->artisan('chronicle:verify')->assertSuccessful();
+
+    foreach ([null, $last->id] as $failureId) {
+        VerificationRun::create([
+            'mode' => VerificationRun::MODE_ANCHORS,
+            'stream' => 'default',
+            'verified_count' => 0,
+            'status' => VerificationRun::STATUS_FAILED,
+            'failure_id' => $failureId,
+        ]);
+    }
+
+    $this->artisan('chronicle:verify', $options)
+        ->expectsOutput('Anchor verification failed.')
+        ->assertExitCode(1);
+})->with([
+    'resume' => [['--resume' => true]],
+    'resume with anchors' => [['--resume' => true, '--anchors' => true]],
+]);
+
+it('does not bring back an anchor failure from before the last full pass', function () {
+    resumeSegment(anchored: false);
+
+    $this->artisan('chronicle:verify', ['--anchors' => true])->assertExitCode(1);
+    $this->artisan('chronicle:verify')->assertSuccessful();
+
+    $entry = Entry::query()->inStream('default')->where('sequence', 1)->firstOrFail();
+    DB::table('chronicle_entries')->where('id', $entry->id)->update(['payload_hash' => str_repeat('0', 64)]);
+    $this->artisan('chronicle:verify')->assertExitCode(1);
+    DB::table('chronicle_entries')->where('id', $entry->id)->update(['payload_hash' => $entry->payload_hash]);
+
+    $this->artisan('chronicle:verify', ['--resume' => true])
+        ->doesntExpectOutput('An anchor check failed since the last full pass; checking the anchors as well.')
+        ->assertSuccessful();
+});
+
+it('reads a failed check from before the outcome migration with strict models', function () {
+    $migration = require __DIR__.'/../../../database/migrations/2026_06_06_000011_add_outcome_to_chronicle_verification_runs.php';
+    $migration->down();
+
+    resumeSegment(anchored: false);
+    Model::shouldBeStrict();
+
+    try {
+        $this->artisan('chronicle:verify', ['--anchors' => true])->assertExitCode(1);
+        $this->artisan('chronicle:verify', ['--resume' => true])
+            ->expectsOutput('Anchor verification failed.')
+            ->assertExitCode(1);
+    } finally {
+        Model::shouldBeStrict(false);
+        $migration->up();
+    }
+});

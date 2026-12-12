@@ -607,9 +607,13 @@ final class VerifyEntryCommand extends Command
         $earliest = null;
 
         foreach ($failedChecks as $run) {
-            $count = $run->failure_id === null
+            // Read past the accessor: before the outcome migration the column
+            // is not there, and a strict model throws on a missing attribute.
+            $failureId = $run->getAttributes()['failure_id'] ?? null;
+
+            $count = $failureId === null
                 ? null
-                : Checkpoint::query()->where('stream', $this->stream)->whereKey($run->failure_id)->value('entry_count');
+                : Checkpoint::query()->where('stream', $this->stream)->whereKey($failureId)->value('entry_count');
 
             if (! is_numeric($count)) {
                 return null;
@@ -781,7 +785,13 @@ final class VerifyEntryCommand extends Command
         /** @var string|null $toId */
         $toId = $this->option('to-checkpoint');
 
-        $query = Checkpoint::query()->where('stream', $this->stream)->orderBy('entry_count');
+        // Checkpoints from before the backfill first, on every database:
+        // PostgreSQL sorts null last, and a failed check would then stop at a
+        // later checkpoint and the owed one start there, past those never read.
+        $query = Checkpoint::query()
+            ->where('stream', $this->stream)
+            ->orderByRaw('case when entry_count is null then 0 else 1 end')
+            ->orderBy('entry_count');
 
         if ($this->fellBackToFull) {
             /** @var Collection<int, Checkpoint> $every */
