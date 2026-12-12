@@ -40,6 +40,66 @@ it('says nothing about streams on a ledger that has none', function () {
         ->assertExitCode(0);
 });
 
+it('fails a plain run when every entry is in another stream', function (array $options) {
+    writeTwoTenants();
+
+    $this->artisan('chronicle:verify', $options)
+        ->expectsOutputToContain('Nothing was verified: the default stream has no entries, and 2 other stream(s) exist. Use --stream=<name> or --all-streams.')
+        ->doesntExpectOutputToContain('integrity OK')
+        ->assertExitCode(1);
+
+    expect(VerificationRun::query()->count())->toBe(0);
+})->with([
+    'full' => [[]],
+    'resume' => [['--resume' => true]],
+    'checkpoints only' => [['--checkpoints-only' => true]],
+    'since the last checkpoint' => [['--since-last-checkpoint' => true]],
+    'default named' => [['--stream' => 'default']],
+]);
+
+it('fails for a stream that does not exist', function (string $recorded) {
+    recordInStream($recorded);
+
+    $this->artisan('chronicle:verify', ['--stream' => 'tenant:99'])
+        ->expectsOutputToContain('Nothing was verified: stream [tenant:99] does not exist')
+        ->doesntExpectOutputToContain('integrity OK')
+        ->assertExitCode(1);
+
+    expect(VerificationRun::query()->count())->toBe(0);
+})->with(['default', 'tenant:9', 'Tenant:99']);
+
+it('passes on a ledger nothing was recorded in', function (array $options) {
+    $this->artisan('chronicle:verify', $options)
+        ->expectsOutput('Ledger integrity OK')
+        ->assertExitCode(0);
+})->with(['plain' => [[]], 'default named' => [['--stream' => 'default']]]);
+
+it('passes on a stream whose entries were all pruned', function (string $stream, array $options) {
+    recordInStream('default');
+    recordInStream('tenant:1');
+    Entry::query()->inStream($stream)->toBase()->delete();
+
+    $this->artisan('chronicle:verify', $options)
+        ->expectsOutput('Ledger integrity OK')
+        ->assertExitCode(0);
+})->with([
+    'default' => ['default', []],
+    'a named one' => ['tenant:1', ['--stream' => 'tenant:1']],
+]);
+
+it('verifies a stream that has entries but is missing from the registry', function (string $stream, array $options) {
+    recordInStream('default');
+    recordInStream('tenant:1');
+    DB::table('chronicle_streams')->where('stream', $stream)->delete();
+
+    $this->artisan('chronicle:verify', $options)
+        ->expectsOutputToContain('Entries checked: 1')
+        ->assertExitCode(0);
+})->with([
+    'default' => ['default', []],
+    'a named one' => ['tenant:1', ['--stream' => 'tenant:1']],
+]);
+
 it('verifies one stream with --stream', function () {
     writeTwoTenants();
 

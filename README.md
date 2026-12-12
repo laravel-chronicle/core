@@ -232,8 +232,11 @@ php artisan chronicle:legal-hold place 'App\Models\User' 42 --stream=tenant:12:l
 
 Without `--stream`, `chronicle:verify`, `chronicle:checkpoint`, `chronicle:export` and
 `chronicle:report` work on the `default` stream, exactly as before streams existed, and
-`chronicle:verify` says so when other streams exist. `chronicle:stats`, `chronicle:prune` and
-`chronicle:legal-hold` cover every stream unless you name one. In code:
+`chronicle:verify` says so when other streams exist. Verifying, exporting and reporting fail when there
+is nothing to work on: when every entry is in other streams, or when the stream you name does not
+exist. `chronicle:stats`,
+`chronicle:prune` and `chronicle:legal-hold` cover every stream unless you name one, and
+`chronicle:key:rotate` creates its boundary checkpoint in every stream. In code:
 
 ```php
 use Chronicle\Verification\IntegrityVerifier;
@@ -462,7 +465,7 @@ php artisan chronicle:key:rotate chronicle-key-2          # anchors a boundary c
 # set CHRONICLE_ACTIVE_KEY=chronicle-key-2 and deploy
 ```
 
-`chronicle:key:rotate` always creates a boundary checkpoint at the current ledger head before handing over, so the epoch boundary between keys is itself verifiable. When you eventually retire a key, **keep its `public_key`** in the ring - drop only the `private_key`. See [Signing and Keys](https://laravel-chronicle.dev/docs/signing-and-keys) and the [key rotation guide](https://laravel-chronicle.dev/docs/guide-rotate-signing-keys).
+`chronicle:key:rotate` always creates a boundary checkpoint at the current ledger head, in every [stream](#streams-one-chain-per-tenant), before handing over, so the epoch boundary between keys is itself verifiable. When you eventually retire a key, **keep its `public_key`** in the ring - drop only the `private_key`. See [Signing and Keys](https://laravel-chronicle.dev/docs/signing-and-keys) and the [key rotation guide](https://laravel-chronicle.dev/docs/guide-rotate-signing-keys).
 
 ### External signing providers (KMS / HSM)
 

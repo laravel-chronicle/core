@@ -6,6 +6,7 @@ namespace Chronicle\Console\Commands;
 
 use Carbon\CarbonInterface;
 use Chronicle\Checkpoints\Checkpoint;
+use Chronicle\Console\Concerns\ChecksStream;
 use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
@@ -33,6 +34,7 @@ use JsonException;
  */
 final class VerifyEntryCommand extends Command
 {
+    use ChecksStream;
     use VerifiesCheckpointSignature;
 
     protected $signature = 'chronicle:verify
@@ -130,7 +132,10 @@ final class VerifyEntryCommand extends Command
 
         if (! $this->option('all-streams')) {
             $this->stream = $streams[0];
-            $this->noteOtherStreams();
+
+            if (! $this->streamCanBeVerified()) {
+                return self::FAILURE;
+            }
 
             return $this->verifyStream($verifier, $chainVerifier, $keyRing, $anchorVerifier);
         }
@@ -195,26 +200,30 @@ final class VerifyEntryCommand extends Command
     }
 
     /**
+     * Whether there is anything to verify in the stream.
+     *
      * A plain run verifies the default stream only; say so when others exist,
      * so an operator is not left thinking the whole ledger was checked.
      */
-    protected function noteOtherStreams(): void
+    protected function streamCanBeVerified(): bool
     {
-        if ($this->option('stream') !== null) {
-            return;
+        $missing = $this->whyStreamIsMissing($this->stream);
+
+        if ($missing !== null) {
+            $this->error("Nothing was verified: $missing ".(StreamName::isDefault($this->stream)
+                ? 'Use --stream=<name> or --all-streams.'
+                : 'Use --all-streams to verify every stream.'));
+
+            return false;
         }
 
-        $others = array_values(array_filter(
-            Chronicle::streams(),
-            fn (string $name): bool => ! StreamName::isDefault($name),
-        ));
+        $others = count(array_diff(Chronicle::streams(), [$this->stream]));
 
-        if ($others !== []) {
-            $this->comment(sprintf(
-                'Verifying the default stream only; %d other stream(s) exist. Use --stream=<name> or --all-streams.',
-                count($others),
-            ));
+        if ($others > 0 && $this->option('stream') === null) {
+            $this->comment("Verifying the default stream only; $others other stream(s) exist. Use --stream=<name> or --all-streams.");
         }
+
+        return true;
     }
 
     /**
