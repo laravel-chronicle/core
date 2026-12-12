@@ -55,6 +55,12 @@ class VerificationRun extends Model
     public const RESUMABLE_MODES = ['full', 'resume'];
 
     /**
+     * Mode of the run a failed `--anchors` check records. A check that passes
+     * records nothing of its own: the run of the mode it followed stands.
+     */
+    public const MODE_ANCHORS = 'anchors';
+
+    /**
      * The columns the `add_outcome_to_chronicle_verification_runs` migration
      * adds. A run is written without them until it has run.
      *
@@ -106,6 +112,25 @@ class VerificationRun extends Model
     public static function latestFor(string $stream): ?self
     {
         return self::query()->forStream($stream)->latestFirst()->first();
+    }
+
+    /**
+     * Whether an anchor check of the stream failed and no walk of the whole
+     * stream has passed since. A failed anchor check is recorded after the
+     * pass of the walk it followed, so a walk that passes with its anchors
+     * found bad again is still followed by a failure here.
+     */
+    public static function anchorCheckFailedSinceFullPass(string $stream): bool
+    {
+        $latest = self::query()
+            ->forStream($stream)
+            ->where(fn (Builder $q) => $q
+                ->where(fn (Builder $failed) => $failed->where('mode', self::MODE_ANCHORS)->where('status', self::STATUS_FAILED))
+                ->orWhere(fn (Builder $passed) => $passed->whereIn('mode', self::RESUMABLE_MODES)->where('status', self::STATUS_PASSED)))
+            ->latestFirst()
+            ->first();
+
+        return $latest !== null && ! $latest->isPassed();
     }
 
     public function isPassed(): bool

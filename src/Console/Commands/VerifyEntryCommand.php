@@ -61,6 +61,19 @@ final class VerifyEntryCommand extends Command
     protected ?CarbonInterface $startedAt = null;
 
     /**
+     * The checkpoint a resume continued from; null when the stream was walked
+     * from its start. Bounds the anchors a resume checks.
+     */
+    protected ?Checkpoint $resumedFrom = null;
+
+    /**
+     * Set when an anchor check of the stream failed and none has passed since:
+     * the resume then checks the anchors whether or not --anchors was given,
+     * so that the walk it records as passed is not one that skipped them.
+     */
+    protected bool $anchorsOwed = false;
+
+    /**
      * @throws JsonException
      */
     public function handle(
@@ -182,12 +195,20 @@ final class VerifyEntryCommand extends Command
         AnchorVerifier $anchorVerifier,
     ): int {
         $this->startedAt = now();
+        $this->resumedFrom = null;
+        $this->anchorsOwed = false;
 
         $verifier = $verifier->forStream($this->stream);
         $chainVerifier = $chainVerifier->forStream($this->stream);
 
         if ($this->option('resume')) {
-            return $this->verifyResume($verifier);
+            $resumeExit = $this->verifyResume($verifier);
+
+            if ($resumeExit !== self::SUCCESS || ! ($this->option('anchors') || $this->anchorsOwed)) {
+                return $resumeExit;
+            }
+
+            return $this->verifyAnchors($anchorVerifier);
         }
 
         /** @var string|null $fromCheckpoint */
@@ -477,6 +498,17 @@ final class VerifyEntryCommand extends Command
         if ($lastRun !== null && ! $lastRun->isPassed()) {
             $this->warn('A verification failed since the last full pass; running full verification.');
 
+            // The walk reads entries and checkpoints, not anchors. When what
+            // failed was an anchor check, passing without it would leave a
+            // pass as the stream's last verification with the anchors unread.
+            if (VerificationRun::anchorCheckFailedSinceFullPass($this->stream)) {
+                $this->anchorsOwed = true;
+
+                if (! $this->option('anchors')) {
+                    $this->warn('An anchor check failed since the last full pass; checking the anchors as well.');
+                }
+            }
+
             return $this->verifyLedger($verifier);
         }
 
@@ -489,6 +521,8 @@ final class VerifyEntryCommand extends Command
 
             return $this->verifyLedger($verifier);
         }
+
+        $this->resumedFrom = $checkpoint;
 
         return $this->reportIncremental($verifier->verifyFrom($checkpoint), 'resume');
     }
@@ -584,7 +618,7 @@ final class VerifyEntryCommand extends Command
             $this->error('Anchor verification failed.');
             $this->line('Type: '.$result->failureType());
             $this->line('Checkpoint: '.$result->entryId());
-            $this->recordRun('anchors', 0, $result->failureType() ?? 'unknown', $result->entryId());
+            $this->recordRun(VerificationRun::MODE_ANCHORS, 0, $result->failureType() ?? 'unknown', $result->entryId());
 
             return self::FAILURE;
         }
@@ -605,6 +639,19 @@ final class VerifyEntryCommand extends Command
         $toId = $this->option('to-checkpoint');
 
         $query = Checkpoint::query()->where('stream', $this->stream)->orderBy('entry_count');
+
+        if ($this->option('resume')) {
+            // The checkpoints of the part the resume read: from the one it
+            // continued from, or all of them when it walked the whole stream.
+            if ($this->resumedFrom !== null) {
+                $query->where('entry_count', '>=', $this->resumedFrom->entry_count);
+            }
+
+            /** @var Collection<int, Checkpoint> $resumed */
+            $resumed = $query->get();
+
+            return $resumed;
+        }
 
         if ($this->option('since-last-checkpoint')) {
             return (clone $query)->reorder()->orderByDesc('entry_count')->limit(1)->get();

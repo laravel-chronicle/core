@@ -637,6 +637,8 @@ $run->failure_sequence; // and its sequence in the stream
 
 A failure holds until the whole stream verifies again. After a failed run, in any mode, the next `--resume` walks the stream from its start instead of continuing from an earlier checkpoint, and it keeps doing so until that walk passes. So an application that runs `--resume` on a schedule and checks `lastVerification()` goes on seeing the failure until the ledger is put right; a resume that skips the damaged part cannot replace it with a pass.
 
+`--resume` takes `--anchors` like the other modes: it checks the anchors of the checkpoints from the one it continued from, or of all of them when it walked the whole stream. A failed anchor check holds too. The walk reads entries and checkpoints, not anchors, so after a failed `--anchors` check the next `--resume` checks the anchors as well, with or without the option, until they verify.
+
 Rows written before failures were recorded all read as passed. The timing and failure columns come with the `add_outcome_to_chronicle_verification_runs` migration. If the code is deployed before it runs, `chronicle:verify` keeps working and still records whether each run passed; `started_at`, `finished_at` and the three `failure_*` attributes are null on those runs.
 
 ### Verifying an arbitrary entry range
