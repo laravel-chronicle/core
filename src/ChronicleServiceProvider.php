@@ -11,6 +11,7 @@ use Chronicle\Console\Commands\AnchorRetryCommand;
 use Chronicle\Console\Commands\AnchorVerifyCommand;
 use Chronicle\Console\Commands\CheckpointsBackfillCommand;
 use Chronicle\Console\Commands\CreateCheckpointCommand;
+use Chronicle\Console\Commands\DoctorCommand;
 use Chronicle\Console\Commands\EncryptBackfillCommand;
 use Chronicle\Console\Commands\ExportCommand;
 use Chronicle\Console\Commands\InstallCommand;
@@ -135,6 +136,7 @@ final class ChronicleServiceProvider extends ServiceProvider
                 SubjectKeysCommand::class,
                 RotateKekCommand::class,
                 EncryptBackfillCommand::class,
+                DoctorCommand::class,
             ]);
         }
     }
