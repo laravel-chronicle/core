@@ -7,7 +7,9 @@ use Chronicle\Contracts\SigningProvider;
 use Chronicle\Signing\EcdsaSigningProvider;
 use Chronicle\Signing\Ed25519SigningProvider;
 use Chronicle\Signing\KeyRing;
+use Chronicle\Tests\Fakes\NamelessSigningProvider;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 beforeEach(fn () => $this->useEloquentDriver());
@@ -184,6 +186,72 @@ it('does not report a key twice when it signed checkpoints and cannot be loaded'
     expect(doctorResults('Signing'))->toHaveCount(2);
 });
 
+it('reports a pair that was replaced under the same ID', function (bool $another) {
+    useSigningKeys(['main' => $old = ed25519Key()]);
+    recordInStream('default');
+    app(CheckpointCreator::class)->create();
+    $new = ed25519Key();
+    useSigningKeys(['main' => $new]);
+
+    if ($another) {
+        // Signed with the new pair: now only the oldest one tells.
+        $this->travel(1)->minutes();
+        recordInStream('default');
+        app(CheckpointCreator::class)->create();
+    }
+
+    expect(doctorResults('Signing'))->toBe([
+        'ok: main signs, and its public key accepts the signature',
+        'failure: main does not accept the signature of a stored checkpoint',
+    ])->and(doctorFixes('Signing')[1])->toBe('If its keys were replaced, put the old ones back and give the new pair an ID of its own. If not, run chronicle:verify.');
+
+    useSigningKeys(['main' => $old]);
+
+    // With checkpoints of both pairs no config is right for all of them.
+    expect(doctorResults('Signing'))->toHaveCount($another ? 2 : 1);
+})->with(['right away' => false, 'after another checkpoint' => true]);
+
+it('does not suggest a new pair for a key that has checkpoints', function () {
+    useSigningKeys(['main' => ed25519Key()]);
+    recordInStream('default');
+    app(CheckpointCreator::class)->create();
+    useSigningKeys(['main' => ed25519Key(['private_key' => null, 'public_key' => null])]);
+
+    expect(doctorResults('Signing'))->toHaveCount(1)
+        ->and(doctorFixes('Signing'))->toBe(['Put back the keys its checkpoints were signed with, in .env or in chronicle.signing.keys. If the config is cached, cache it again.']);
+});
+
+it('reports a retired key that loads and cannot verify its checkpoints', function () {
+    $key = ecdsaKey();
+    useSigningKeys(['old' => $key], active: 'old');
+    recordInStream('default');
+    app(CheckpointCreator::class)->create();
+    // As in an .env file that does not turn \n into line breaks.
+    $key['public_key'] = str_replace("\n", '\\n', $key['public_key']);
+    useSigningKeys(['main' => ed25519Key(), 'old' => ['private_key' => null] + $key]);
+
+    expect(doctorResults('Signing')[1])->toStartWith("failure: The signature of a stored checkpoint can't be verified with old: ")
+        ->and(doctorFixes('Signing')[1])->toBe('Check the public_key of old. A PEM needs real line breaks.');
+});
+
+it('accepts the signature of a checkpoint from before 1.11', function () {
+    useSigningKeys(['main' => $key = ed25519Key()]);
+    recordInStream('default');
+    $checkpoint = app(CheckpointCreator::class)->create();
+    DB::table('chronicle_checkpoints')->update([
+        'signature' => base64_encode(sodium_crypto_sign_detached($checkpoint->chain_hash, base64_decode($key['private_key']))),
+    ]);
+
+    expect(doctorResults('Signing'))->toBe(['ok: main signs, and its public key accepts the signature']);
+});
+
+it('reports a provider that gives another key ID than the one it has in the config', function () {
+    useSigningKeys(['main' => ['provider' => NamelessSigningProvider::class, 'algorithm' => 'fake']]);
+
+    expect(doctorResults('Signing')[0])->toBe('failure: The provider of main gives none as its key ID')
+        ->and(doctorFixes('Signing')[0])->toBe('Let its keyId() return the key_id of the config it gets.');
+});
+
 it('asks a key ring of the application for its keys', function () {
     $provider = new Ed25519SigningProvider(config: ed25519Key(['key_id' => 'vault']));
     $ring = Mockery::mock(KeyRing::class);
@@ -211,12 +279,11 @@ it('prints no key material', function (Closure $key) {
     $key = $key();
     useSigningKeys(['main' => $key]);
     Artisan::call('chronicle:doctor');
+    $output = Artisan::output();
 
-    foreach (['private_key', 'public_key'] as $part) {
-        if ($key[$part] !== null) {
-            expect(Artisan::output())->not->toContain($key[$part]);
-        }
-    }
+    expect($output)->toContain('Signing')
+        ->not->toContain($key['private_key'])
+        ->not->toContain($key['public_key']);
 })->with([
     'healthy' => fn () => ed25519Key(),
     'another pair' => fn () => ed25519Key(['public_key' => ed25519Key()['public_key']]),

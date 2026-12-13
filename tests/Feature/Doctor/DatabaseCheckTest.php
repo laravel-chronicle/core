@@ -28,7 +28,7 @@ it('names the tables and columns that are missing', function () {
 
     expect(doctorResults('Database'))
         ->toBe(['failure: Missing: columns started_at, finished_at of chronicle_verification_runs; table chronicle_streams'])
-        ->and(doctorFixes('Database'))->toBe(['Run php artisan chronicle:install --migrate.']);
+        ->and(doctorFixes('Database'))->toBe(['Run php artisan chronicle:install --migrate. If the tables exist elsewhere, check CHRONICLE_DB_CONNECTION and chronicle.tables.']);
 });
 
 it('names one missing column', function () {

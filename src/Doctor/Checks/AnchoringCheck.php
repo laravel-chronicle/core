@@ -10,6 +10,7 @@ use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Contracts\DoctorCheck;
 use Chronicle\Doctor\DoctorResult;
 use Chronicle\Doctor\LedgerSchema;
+use Chronicle\Doctor\LedgerStreams;
 use Chronicle\Streams\StreamName;
 use Illuminate\Database\Eloquent\Builder;
 use Throwable;
@@ -27,6 +28,7 @@ final readonly class AnchoringCheck implements DoctorCheck
     public function __construct(
         protected AnchorManager $manager,
         protected LedgerSchema $schema,
+        protected LedgerStreams $streams,
     ) {
         //
     }
@@ -77,14 +79,9 @@ final readonly class AnchoringCheck implements DoctorCheck
     protected function storedAnchors(string $name): array
     {
         $latest = $this->anchors($name)->orderByDesc('created_at')->orderByDesc('id')->first();
-
-        if ($latest === null) {
-            return [DoctorResult::ok("$name is loaded, nothing is anchored yet")];
-        }
-
         $results = [];
 
-        if ($latest->status === 'failed') {
+        if ($latest?->status === 'failed') {
             $results[] = DoctorResult::failure("The latest anchor of $name failed", self::RETRY);
         } elseif (($failed = $this->anchors($name)->where('status', 'failed')->count()) > 0) {
             $results[] = DoctorResult::warning("$failed older ".($failed === 1 ? 'anchor' : 'anchors')." of $name failed", self::RETRY);
@@ -99,46 +96,66 @@ final readonly class AnchoringCheck implements DoctorCheck
             );
         }
 
-        $missing = $this->checkpointWithoutAnchor($name);
+        $missing = $this->streamsWithoutAnchor($name);
 
-        if ($missing !== null) {
-            $results[] = DoctorResult::warning(
-                "The newest checkpoint over an hour old has no $name anchor",
-                'Check that a queue worker runs for the anchoring queue, then run php artisan chronicle:checkpoint --anchor'
-                    .(StreamName::isDefault($missing->stream) ? '' : " --stream=$missing->stream").'.',
-            );
+        if ($missing !== []) {
+            $results[] = $this->missingAnchors($name, $missing);
         }
 
-        return $results === []
-            ? [DoctorResult::ok("$name is loaded, and its latest anchor is ".($latest->status === 'anchored' ? 'stored' : $latest->status))]
-            : $results;
+        return $results === [] ? [DoctorResult::ok("$name is loaded, ".match ($latest?->status) {
+            null => 'nothing is anchored yet',
+            'anchored' => 'and its latest anchor is stored',
+            default => "and its latest anchor is $latest->status",
+        })] : $results;
     }
 
     /**
-     * The newest checkpoint that should have been anchored by now, when
-     * neither it nor a later one was. An anchor is stored once its job starts,
-     * so without a queue worker there is not even a pending one.
+     * The streams whose newest checkpoint should have been anchored by now,
+     * when neither it nor a later one was. An anchor is stored once its job
+     * starts, so without a queue worker there is not even a pending one.
      *
-     * Null when the provider anchored nothing before it: anchoring can have
-     * been turned on later.
+     * @return list<string>
      */
-    protected function checkpointWithoutAnchor(string $name): ?Checkpoint
+    protected function streamsWithoutAnchor(string $name): array
     {
-        $due = Checkpoint::query()
-            ->where('created_at', '<', now()->subHour())
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
-            ->first();
+        return array_values(array_filter($this->streams->withEntries(), function (string $stream) use ($name): bool {
+            $due = Checkpoint::query()
+                ->where('stream', $stream)
+                ->where('created_at', '<', now()->subHour())
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->first();
 
-        if ($due === null) {
-            return null;
+            return $due !== null && ! $this->anchors($name)
+                ->whereHas('checkpoint', fn (Builder $query) => $query
+                    ->where('stream', $stream)
+                    ->where('created_at', '>=', $due->created_at))
+                ->exists();
+        }));
+    }
+
+    /**
+     * @param  non-empty-list<string>  $streams
+     */
+    protected function missingAnchors(string $name, array $streams): DoctorResult
+    {
+        $fix = 'Check that a queue worker runs for the anchoring queue, then run php artisan chronicle:checkpoint --anchor';
+        $count = count($streams);
+
+        if ($count === 1) {
+            return DoctorResult::warning(
+                "The newest checkpoint over an hour old of the $streams[0] stream has no $name anchor",
+                $fix.(StreamName::isDefault($streams[0]) ? '' : " --stream=$streams[0]").'.',
+            );
         }
 
-        $anchored = fn (string $operator): bool => $this->anchors($name)
-            ->whereHas('checkpoint', fn (Builder $query) => $query->where('created_at', $operator, $due->created_at))
-            ->exists();
+        $more = $count - LedgerStreams::NAMED;
 
-        return ! $anchored('>=') && $anchored('<') ? $due : null;
+        return DoctorResult::warning(
+            "The newest checkpoints over an hour old of $count streams have no $name anchor: "
+                .implode(', ', array_slice($streams, 0, LedgerStreams::NAMED)).($more > 0 ? " and $more more" : ''),
+            "$fix --all-streams.",
+        );
     }
 
     /**

@@ -77,11 +77,13 @@ final readonly class EncryptionCheck implements DoctorCheck
 
         foreach ($keyIds as $keyId) {
             try {
-                $provider->unwrap($this->oldestWrappedKey($keyId));
+                foreach ($this->wrappedKeysToTry($keyId) as $wrapped) {
+                    $provider->unwrap($wrapped);
+                }
             } catch (Throwable $e) {
                 $results[] = DoctorResult::failure(
                     "The key can't open a stored subject key (key ID $keyId): ".$e->getMessage(),
-                    'Put back the key they were stored with. To change it, run chronicle:encryption:rotate-kek with the old key.',
+                    'Put back the key it was stored with, and keep the current one too: newer subject keys may need it. To change the key, run chronicle:encryption:rotate-kek with the old one.',
                 );
             }
         }
@@ -117,17 +119,25 @@ final readonly class EncryptionCheck implements DoctorCheck
     }
 
     /**
-     * The oldest one: after the key was replaced under the same ID, the
-     * subject keys stored since then do open.
+     * The oldest and the newest one. After the key was replaced under the same
+     * ID, the subject keys stored since then need the new key and the others
+     * the old one.
+     *
+     * @return list<string>
      */
-    protected function oldestWrappedKey(string $keyId): string
+    protected function wrappedKeysToTry(string $keyId): array
     {
-        return (string) $this->activeKeys()
-            ->where('kek_id', $keyId)
-            ->orderBy('created_at')
-            ->orderBy('id')
-            ->firstOrFail()
-            ->wrapped_dek;
+        $keys = array_map(
+            fn (string $direction): string => (string) $this->activeKeys()
+                ->where('kek_id', $keyId)
+                ->orderBy('created_at', $direction)
+                ->orderBy('id', $direction)
+                ->firstOrFail()
+                ->wrapped_dek,
+            ['asc', 'desc'],
+        );
+
+        return array_values(array_unique($keys));
     }
 
     /**

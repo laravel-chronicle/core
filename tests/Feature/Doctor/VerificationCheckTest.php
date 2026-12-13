@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Entry\Entry;
+use Chronicle\Lifecycle\LegalHold;
 use Chronicle\Verification\VerificationRun;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -126,7 +127,51 @@ it('names the streams with a failure first and counts the rest', function () {
         ->and($results[0])->toStartWith('warning: The tenant:7 stream failed verification')
         ->and($results[1])->toBe('warning: The last verification of the tenant:1 stream was 10 days ago')
         ->and($results[5])->toBe('warning: 2 more streams have a failed, old or missing verification')
-        ->and(doctorFixes('Verification')[5])->toBe('Run php artisan chronicle:verify --all-streams.');
+        ->and(doctorFixes('Verification')[5])->toBe('Run php artisan chronicle:verify --all-streams --resume.');
+});
+
+it('gives fixes that work on a pruned ledger', function (string $stream, string $option) {
+    LegalHold::place('stdClass', 'held');
+
+    foreach (['held', 's', 's'] as $subject) {
+        recordInStream($stream, subject: $subject);
+    }
+
+    app(CheckpointCreator::class)->create($stream);
+    recordInStream($stream);
+    Artisan::call("chronicle:verify --stream=$stream");
+    DB::table('chronicle_entries')->where('sequence', 2)->delete();
+    $this->travel(9)->days();
+
+    // A plain run in the schedule would fail every day.
+    expect(doctorFixes('Verification'))->toBe(["Schedule chronicle:verify$option --resume, or check that the scheduler runs."]);
+
+    DB::table('chronicle_verification_runs')->delete();
+
+    expect(doctorFixes('Verification'))->toBe(["Schedule chronicle:verify$option --resume, or check that the scheduler runs."]);
+})->with([['default', ''], ['tenant:1', ' --all-streams']]);
+
+it('is satisfied after the fix for many streams, also when they were pruned', function () {
+    foreach (range(1, 7) as $i) {
+        recordInStream("tenant:$i");
+        recordInStream("tenant:$i");
+        app(CheckpointCreator::class)->create("tenant:$i");
+    }
+
+    DB::table('chronicle_entries')->where('sequence', 1)->delete();
+    Artisan::call('chronicle:verify --all-streams');
+
+    expect(doctorResults('Verification'))->toHaveCount(6)
+        ->and(Artisan::call('chronicle:verify --all-streams --resume'))->toBe(0)
+        ->and(doctorResults('Verification')[0])->toStartWith('ok: ');
+});
+
+it('does not ask for a schedule when all entries were pruned', function () {
+    recordInStream('default');
+    Artisan::call('chronicle:verify');
+    DB::table('chronicle_entries')->delete();
+
+    expect(doctorResults('Verification'))->toBe(['ok: No entries are left to verify']);
 });
 
 it('reads a run from before 1.18', function () {

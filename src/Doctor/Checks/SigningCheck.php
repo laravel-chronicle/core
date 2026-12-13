@@ -14,12 +14,13 @@ use Chronicle\Signing\ConfigKeyRing;
 use Chronicle\Signing\KeyRing;
 use Chronicle\Signing\LegacySigningConfigAdapter;
 use Chronicle\Signing\SigningProviderFactory;
+use Chronicle\Verification\VerifiesCheckpointSignature;
 use Illuminate\Support\Facades\Config;
 use Throwable;
 
 /**
  * Whether the active key signs what its public key accepts, the other keys
- * load, and the keys that signed the stored checkpoints are there.
+ * load, and the keys still accept the stored checkpoints they signed.
  *
  * Asks the key ring and not the SigningProvider binding, which hides why a key
  * cannot be loaded until something is signed.
@@ -28,6 +29,8 @@ use Throwable;
  */
 final class SigningCheck implements DoctorCheck
 {
+    use VerifiesCheckpointSignature;
+
     /**
      * Signed to try the key. Not a checkpoint or an export, so a signature of
      * it proves nothing about a ledger.
@@ -74,14 +77,21 @@ final class SigningCheck implements DoctorCheck
         } catch (Throwable $e) {
             yield DoctorResult::failure(
                 'The active key'.($id === '' ? '' : " $id")." can't be loaded: ".$e->getMessage(),
-                'Set its keys in .env or in chronicle.signing.keys. chronicle:key:generate makes a pair. If the config is cached, cache it again.',
+                // A new pair under this ID would leave its checkpoints unverifiable.
+                ($this->hasCheckpoints($id)
+                    ? 'Put back the keys its checkpoints were signed with, in .env or in chronicle.signing.keys.'
+                    : 'Set its keys in .env or in chronicle.signing.keys. chronicle:key:generate makes a pair.')
+                    .' If the config is cached, cache it again.',
             );
 
             return;
         }
 
-        $id = $provider->keyId() ?? $id;
-        $mismatch = $this->algorithmMismatch($id, $provider);
+        if (! $this->ring instanceof ConfigKeyRing) {
+            $id = (string) $provider->keyId();
+        }
+
+        $mismatch = $this->mismatch($id, $provider);
 
         if ($mismatch !== null) {
             yield $mismatch;
@@ -161,7 +171,7 @@ final class SigningCheck implements DoctorCheck
                 continue;
             }
 
-            $mismatch = $this->algorithmMismatch($id, $provider);
+            $mismatch = $this->mismatch($id, $provider);
 
             if ($mismatch !== null) {
                 yield $mismatch;
@@ -204,17 +214,68 @@ final class SigningCheck implements DoctorCheck
                         .' signed with '.($key->key_id ?? 'a key without an ID')." ($key->algorithm), which is not in chronicle.signing.keys",
                     'Add the key back with its public_key. Its private key is not needed.',
                 );
+
+                continue;
             } catch (Throwable) {
                 // It is there and cannot be loaded, which is reported above.
+                continue;
+            }
+
+            $problem = $this->storedSignatureProblem($key->algorithm, (string) $key->key_id);
+
+            if ($problem !== null) {
+                yield $problem;
             }
         }
     }
 
     /**
-     * A key that signs with another algorithm than its config says cannot be
-     * found again to verify what it signed.
+     * Whether the key still accepts what was signed under its ID. A new pair
+     * under an ID that was used before signs and verifies like any other, and
+     * the checkpoints of the old one can no longer be verified.
+     *
+     * Tries the oldest and the newest checkpoint, as both pairs can have made some.
      */
-    protected function algorithmMismatch(string $id, SigningProvider $provider): ?DoctorResult
+    protected function storedSignatureProblem(string $algorithm, string $keyId): ?DoctorResult
+    {
+        foreach (['asc', 'desc'] as $direction) {
+            $checkpoint = Checkpoint::query()
+                ->where('algorithm', $algorithm)
+                ->where('key_id', $keyId)
+                ->orderBy('created_at', $direction)
+                ->orderBy('id', $direction)
+                ->firstOrFail();
+
+            try {
+                $failure = $this->checkpointSignatureFailure($checkpoint, $this->ring);
+            } catch (Throwable $e) {
+                return DoctorResult::failure(
+                    "The signature of a stored checkpoint can't be verified with $keyId: ".$e->getMessage(),
+                    "Check the public_key of $keyId. A PEM needs real line breaks.",
+                );
+            }
+
+            if ($failure !== null) {
+                return DoctorResult::failure(
+                    "$keyId does not accept the signature of a stored checkpoint",
+                    'If its keys were replaced, put the old ones back and give the new pair an ID of its own. If not, run chronicle:verify.',
+                );
+            }
+        }
+
+        return null;
+    }
+
+    protected function hasCheckpoints(string $keyId): bool
+    {
+        return $this->schema->isComplete() && Checkpoint::query()->where('key_id', $keyId)->exists();
+    }
+
+    /**
+     * A key that signs under another ID or algorithm than its config says
+     * cannot be found again to verify what it signed.
+     */
+    protected function mismatch(string $id, SigningProvider $provider): ?DoctorResult
     {
         if (! $this->ring instanceof ConfigKeyRing) {
             return null;
@@ -222,6 +283,16 @@ final class SigningCheck implements DoctorCheck
 
         $configured = $this->configuredAlgorithm($id);
         $actual = $provider->algorithm();
+        $keyId = $provider->keyId();
+
+        if ($keyId !== $id) {
+            $this->reported[] = "$actual:$keyId";
+
+            return DoctorResult::failure(
+                "The provider of $id gives ".($keyId ?? 'nothing').' as its key ID',
+                'Let its keyId() return the key_id of the config it gets.',
+            );
+        }
 
         if ($configured === $actual) {
             return null;

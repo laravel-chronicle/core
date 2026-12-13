@@ -46,6 +46,10 @@ final readonly class CheckpointsCheck implements DoctorCheck
 
         $streams = $this->streams->withEntries();
 
+        if ($streams === [] && Checkpoint::query()->exists()) {
+            return [DoctorResult::ok('No entries are left that need a checkpoint')];
+        }
+
         if ($streams === []) {
             return [$this->schedule->has('chronicle:checkpoint')
                 ? DoctorResult::ok('No entries yet, and chronicle:checkpoint is in the schedule')
@@ -67,8 +71,7 @@ final readonly class CheckpointsCheck implements DoctorCheck
             );
         }
 
-        // The backfill may be what gives their entries a checkpoint.
-        array_push($results, ...$this->waiting(array_values(array_diff($streams, array_keys($toBackfill)))));
+        array_push($results, ...$this->waiting($streams, array_keys($toBackfill)));
 
         return $results === []
             ? [DoctorResult::ok("No entry has waited longer than {$this->days($this->maxAgeDays)} for a checkpoint")]
@@ -99,15 +102,24 @@ final readonly class CheckpointsCheck implements DoctorCheck
 
     /**
      * @param  list<string>  $streams
+     * @param  list<string>  $toBackfill  Streams with checkpoints to backfill
      * @return list<DoctorResult>
      */
-    protected function waiting(array $streams): array
+    protected function waiting(array $streams, array $toBackfill): array
     {
         $limit = now()->subDays($this->maxAgeDays);
         $since = [];
 
         foreach ($streams as $stream) {
-            $oldest = $this->withoutCheckpoint($stream)->orderBy('sequence')->first(['id', 'created_at']);
+            $head = $this->lastCheckpointed($stream);
+
+            // Without it, an entry the backfill will stamp looks the same as
+            // one that waits.
+            if ($head === null && in_array($stream, $toBackfill, true)) {
+                continue;
+            }
+
+            $oldest = $this->withoutCheckpoint($stream, $head)->orderBy('sequence')->first(['id', 'created_at']);
 
             if ($oldest !== null && $oldest->created_at->lt($limit)) {
                 $since[$stream] = $oldest->created_at;
@@ -119,7 +131,7 @@ final readonly class CheckpointsCheck implements DoctorCheck
 
         foreach (array_slice($since, 0, LedgerStreams::NAMED, true) as $stream => $date) {
             $stream = (string) $stream;
-            $count = $this->withoutCheckpoint($stream)->count();
+            $count = $this->withoutCheckpoint($stream, $this->lastCheckpointed($stream))->count();
 
             $results[] = DoctorResult::warning(
                 ($count === 1 ? '1 entry' : "$count entries")." of the $stream stream ".($count === 1 ? 'has' : 'have')
@@ -141,12 +153,11 @@ final readonly class CheckpointsCheck implements DoctorCheck
     }
 
     /**
-     * The entries of the stream after its newest checkpoint. Read from the
-     * last entry of that checkpoint on, not from the start of the ledger.
-     *
-     * @return Builder<Entry>
+     * The sequence of the last entry of the newest checkpoint of the stream.
+     * Null without a checkpoint, and when the entry was pruned: what is left
+     * then comes after it, or is held.
      */
-    protected function withoutCheckpoint(string $stream): Builder
+    protected function lastCheckpointed(string $stream): ?int
     {
         $newest = Checkpoint::query()
             ->where('stream', $stream)
@@ -154,15 +165,25 @@ final readonly class CheckpointsCheck implements DoctorCheck
             ->orderByDesc('id')
             ->first(['chain_hash']);
 
-        // Gone when it was pruned; what is left then comes after it, or is held.
-        $head = $newest === null ? null : Chronicle::newEntryQuery()
+        $sequence = $newest === null ? null : Chronicle::newEntryQuery()
             ->where('stream', $stream)
             ->where('chain_hash', $newest->chain_hash)
-            ->first(['id', 'sequence']);
+            ->value('sequence');
 
+        return is_numeric($sequence) ? (int) $sequence : null;
+    }
+
+    /**
+     * The entries after the newest checkpoint. Read from its last entry on,
+     * not from the start of the ledger.
+     *
+     * @return Builder<Entry>
+     */
+    protected function withoutCheckpoint(string $stream, ?int $after): Builder
+    {
         return Chronicle::newEntryQuery()
             ->where('stream', $stream)
-            ->when($head !== null, fn (Builder $query) => $query->where('sequence', '>', $head?->sequence))
+            ->when($after !== null, fn (Builder $query) => $query->where('sequence', '>', $after))
             ->whereNull('checkpoint_id');
     }
 

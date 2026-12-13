@@ -8,6 +8,7 @@ use Chronicle\Doctor\DoctorResult;
 use Chronicle\Doctor\DoctorStatus;
 use Chronicle\Tests\Fakes\FakeDoctorCheck;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 
 /** Register a check the way an adapter does. */
 function tagDoctorCheck(string $name, Closure $build): void
@@ -113,6 +114,28 @@ it('reports a tagged check that cannot be built', function () {
         ->toBe('A check could not be loaded, and those after it did not run: RuntimeException: no client');
 });
 
+it('reports a check that returns something else than results, and goes on', function () {
+    withoutCoreChecks();
+    tagDoctorCheck('a', fn () => new FakeDoctorCheck(fn () => ['all good', DoctorResult::ok('fine')]));
+    tagDoctorResults('b', [DoctorResult::ok('after')], 'Second');
+
+    $this->artisan('chronicle:doctor')
+        ->expectsOutputToContain('✗ '.FakeDoctorCheck::class.' returned string instead of a DoctorResult')
+        ->expectsOutputToContain('✓ fine')
+        ->expectsOutputToContain('✓ after')
+        ->assertExitCode(1);
+});
+
+it('leaves the query out when a check stops at one', function () {
+    withoutCoreChecks();
+    tagDoctorCheck('a', fn () => new FakeDoctorCheck(fn () => DB::table('no_such_table')->get()));
+
+    expect(app(Doctor::class)->run()['Adapter'][0]->message)
+        ->toStartWith('The check stopped: QueryException: ')
+        ->toContain('no_such_table')
+        ->not->toContain('select');
+});
+
 it('reports something tagged that is not a check', function () {
     withoutCoreChecks();
     tagDoctorCheck('a', fn () => new stdClass);
@@ -154,6 +177,6 @@ it('prints text of a check as one plain line', function () {
 
 it('refuses a max age that is not a whole number from 1', function (string $days) {
     $this->artisan('chronicle:doctor', ['--max-age' => $days])
-        ->expectsOutput('--max-age must be a whole number of days, from 1.')
+        ->expectsOutput('--max-age must be a whole number of days, from 1 to 36500.')
         ->assertExitCode(1);
-})->with(['0', '-1', 'x', '1.5', '', '99999999999999999999']);
+})->with(['0', '-1', 'x', '1.5', '', '36501', '9223372036854775807', '99999999999999999999']);

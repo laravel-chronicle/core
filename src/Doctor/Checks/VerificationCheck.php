@@ -12,6 +12,7 @@ use Chronicle\Doctor\LedgerSchema;
 use Chronicle\Doctor\LedgerStreams;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Streams\StreamName;
+use Chronicle\Verification\PrunedStream;
 use Chronicle\Verification\VerificationRun;
 use Illuminate\Support\Str;
 
@@ -48,7 +49,13 @@ final readonly class VerificationCheck implements DoctorCheck
         $failed = [];
         $late = [];
 
-        foreach ($this->streams->withEntries() as $stream) {
+        $streams = $this->streams->withEntries();
+
+        if ($streams === [] && VerificationRun::query()->exists()) {
+            return [DoctorResult::ok('No entries are left to verify')];
+        }
+
+        foreach ($streams as $stream) {
             // A failure holds until the whole stream passes, as for --resume:
             // a later run of another mode may not have read what is broken.
             $deciding = VerificationRun::query()->forStream($stream)->decidingResume()->latestFirst()->first();
@@ -99,7 +106,11 @@ final readonly class VerificationCheck implements DoctorCheck
 
     protected function scheduleIt(string $stream): string
     {
-        return 'Schedule chronicle:verify'.(StreamName::isDefault($stream) ? '' : ' --all-streams').', or check that the scheduler runs.';
+        return 'Schedule chronicle:verify'
+            .(StreamName::isDefault($stream) ? '' : ' --all-streams')
+            // Every plain run would fail on a pruned stream.
+            .((new PrunedStream($stream))->completeFrom() === null ? '' : ' --resume')
+            .', or check that the scheduler runs.';
     }
 
     /**
@@ -131,7 +142,7 @@ final readonly class VerificationCheck implements DoctorCheck
             ...array_slice($results, 0, LedgerStreams::NAMED),
             DoctorResult::warning(
                 "$more more ".($more === 1 ? 'stream has' : 'streams have').' a failed, old or missing verification',
-                'Run php artisan chronicle:verify --all-streams.',
+                'Run php artisan chronicle:verify --all-streams --resume.',
             ),
         ];
     }

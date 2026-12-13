@@ -9,6 +9,7 @@ use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Contracts\AnchorProvider;
 use Chronicle\Tests\Fakes\UntouchedAnchor;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 
@@ -119,7 +120,7 @@ it('warns when anchors are no longer made, until the fix it gives', function (st
 
     $this->travel(31)->minutes();
 
-    expect(doctorResults('Anchoring'))->toBe(['warning: The newest checkpoint over an hour old has no null anchor'])
+    expect(doctorResults('Anchoring'))->toBe(['warning: The newest checkpoint over an hour old of the '.$stream.' stream has no null anchor'])
         ->and(doctorFixes('Anchoring'))->toBe([
             "Check that a queue worker runs for the anchoring queue, then run php artisan chronicle:checkpoint --anchor$option.",
         ]);
@@ -141,15 +142,46 @@ it('notices it also when there is a new checkpoint every few minutes', function 
     expect(doctorResults('Anchoring')[0])->toStartWith('warning: The newest checkpoint over an hour old');
 });
 
-it('does not miss anchors of checkpoints from before anchoring was on', function () {
+it('warns when nothing was ever anchored', function () {
     doctorAnchoredCheckpoint(null);
-    $this->travel(2)->hours();
+    $this->travel(59)->minutes();
 
     expect(doctorResults('Anchoring'))->toBe(['ok: null is loaded, nothing is anchored yet']);
 
-    doctorAnchoredCheckpoint();
+    $this->travel(2)->minutes();
+
+    expect(doctorResults('Anchoring'))->toBe(['warning: The newest checkpoint over an hour old of the default stream has no null anchor']);
+
+    $this->artisan('chronicle:checkpoint --anchor')->assertSuccessful();
 
     expect(doctorResults('Anchoring'))->toBe(['ok: null is loaded, and its latest anchor is stored']);
+});
+
+it('looks at every stream', function () {
+    foreach (range(1, 7) as $i) {
+        doctorAnchoredCheckpoint(null, "tenant:$i");
+    }
+
+    $this->travel(2)->hours();
+    doctorAnchoredCheckpoint();
+
+    expect(doctorResults('Anchoring'))->toBe([
+        'warning: The newest checkpoints over an hour old of 7 streams have no null anchor: tenant:1, tenant:2, tenant:3, tenant:4, tenant:5 and 2 more',
+    ])->and(doctorFixes('Anchoring'))->toBe([
+        'Check that a queue worker runs for the anchoring queue, then run php artisan chronicle:checkpoint --anchor --all-streams.',
+    ]);
+
+    $this->artisan('chronicle:checkpoint --anchor --all-streams')->assertSuccessful();
+
+    expect(doctorResults('Anchoring')[0])->toStartWith('ok: ');
+});
+
+it('leaves out a stream whose entries were all pruned', function () {
+    doctorAnchoredCheckpoint(null);
+    DB::table('chronicle_entries')->delete();
+    $this->travel(2)->hours();
+
+    expect(doctorResults('Anchoring')[0])->toStartWith('ok: ');
 });
 
 it('does not count the anchors of another provider', function () {

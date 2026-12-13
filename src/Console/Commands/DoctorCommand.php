@@ -24,10 +24,10 @@ final class DoctorCommand extends Command
 
     public function handle(Doctor $doctor): int
     {
-        $maxAge = filter_var($this->option('max-age'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $maxAge = filter_var($this->option('max-age'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 36500]]);
 
         if (! is_int($maxAge)) {
-            $this->error('--max-age must be a whole number of days, from 1.');
+            $this->error('--max-age must be a whole number of days, from 1 to 36500.');
 
             return self::FAILURE;
         }

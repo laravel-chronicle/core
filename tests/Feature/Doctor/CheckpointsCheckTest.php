@@ -133,13 +133,33 @@ it('warns about checkpoints that are not backfilled, until they are', function (
     DB::table('chronicle_entries')->update(['checkpoint_id' => null]);
     $this->travel(30)->days();
 
-    // The entries it has yet to stamp are not said to wait.
+    // The entries the backfill has yet to stamp are not said to wait.
     expect(doctorResults('Checkpoints'))->toBe(['warning: 2 checkpoints from before 1.11 are not backfilled'])
         ->and(doctorFixes('Checkpoints'))->toBe(['Run php artisan chronicle:checkpoints:backfill.']);
 
     $this->artisan('chronicle:checkpoints:backfill')->assertSuccessful();
 
     expect(doctorResults('Checkpoints')[0])->toStartWith('ok: ');
+});
+
+it('also tells which entries wait when there are checkpoints to backfill', function () {
+    checkpointedEntries();
+    DB::table('chronicle_checkpoints')->update(['head_id' => null]);
+    DB::table('chronicle_entries')->update(['checkpoint_id' => null]);
+    recordInStream('default');
+    $this->travel(30)->days();
+
+    expect(doctorResults('Checkpoints'))->toBe([
+        'warning: 1 checkpoint from before 1.11 is not backfilled',
+        'warning: 1 entry of the default stream has waited for a checkpoint for 30 days',
+    ]);
+});
+
+it('does not ask for a schedule when all entries were pruned', function () {
+    checkpointedEntries();
+    DB::table('chronicle_entries')->delete();
+
+    expect(doctorResults('Checkpoints'))->toBe(['ok: No entries are left that need a checkpoint']);
 });
 
 it('does not ask to backfill a checkpoint whose last entry was pruned', function () {

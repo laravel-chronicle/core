@@ -86,10 +86,22 @@ it('finds a key that was replaced under the same ID', function () {
 
     expect(doctorResults('Encryption'))->toHaveCount(1)
         ->and(doctorResults('Encryption')[0])->toStartWith("failure: The key can't open a stored subject key (key ID local): ")
-        ->and(doctorFixes('Encryption'))->toBe(['Put back the key they were stored with. To change it, run chronicle:encryption:rotate-kek with the old key.']);
+        ->and(doctorFixes('Encryption'))->toBe(['Put back the key it was stored with, and keep the current one too: newer subject keys may need it. To change the key, run chronicle:encryption:rotate-kek with the old one.']);
 });
 
-it('tries one subject key of each key ID', function () {
+it('finds newer subject keys that the old key does not open', function () {
+    $old = useEncryptionKey();
+    storeSubjectKey('old');
+    useEncryptionKey();
+    $this->travel(1)->days();
+    storeSubjectKey('new');
+    useEncryptionKey($old);
+
+    expect(doctorResults('Encryption'))->toHaveCount(1)
+        ->and(doctorResults('Encryption')[0])->toStartWith("failure: The key can't open a stored subject key (key ID local): ");
+});
+
+it('tries a subject key of each key ID', function () {
     $old = useEncryptionKey();
     storeSubjectKey('a');
     useEncryptionKey(id: '2026');

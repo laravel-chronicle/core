@@ -12,6 +12,7 @@ use Chronicle\Doctor\Checks\EncryptionCheck;
 use Chronicle\Doctor\Checks\SigningCheck;
 use Chronicle\Doctor\Checks\VerificationCheck;
 use Illuminate\Contracts\Container\Container;
+use Illuminate\Database\QueryException;
 use Throwable;
 
 /**
@@ -102,16 +103,41 @@ final readonly class Doctor
 
             $group ??= $check->group();
 
-            foreach ($check->run() as $result) {
-                $results[$group][] = $result;
+            foreach ($this->resultsOf($check) as $result) {
+                $results[$group][] = $result instanceof DoctorResult ? $result : DoctorResult::failure(sprintf(
+                    '%s returned %s instead of a DoctorResult',
+                    $check::class,
+                    get_debug_type($result),
+                ));
             }
         } catch (Throwable $e) {
             $results[$group ?? self::OTHER][] = DoctorResult::failure('The check stopped: '.$this->describe($e));
         }
     }
 
+    /**
+     * Typed as what a check of another package can really return.
+     *
+     * @return iterable<mixed>
+     */
+    protected function resultsOf(DoctorCheck $check): iterable
+    {
+        return $check->run();
+    }
+
     protected function describe(Throwable $e): string
     {
-        return class_basename($e).': '.$e->getMessage();
+        return class_basename($e).': '.self::reason($e);
+    }
+
+    /**
+     * What went wrong, for one line: the message of a QueryException goes on
+     * with the whole query.
+     *
+     * @internal
+     */
+    public static function reason(Throwable $e): string
+    {
+        return ($e instanceof QueryException ? $e->getPrevious() ?? $e : $e)->getMessage();
     }
 }
