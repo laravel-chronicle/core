@@ -81,10 +81,13 @@ final class VerifyReportCommand extends Command
 
     private function notChecked(ReportCheck $check): string
     {
-        return $check->type === ReportCheckType::SignedData
-            ? "This report has no signed data. Reports made before Chronicle 1.17.0 don't, so the numbers\n"
-                .'  on the page cannot be checked. If it was made with a later version, it was changed.'
-            : $this->label($check->type).': not checked, because of the failure above';
+        return match (true) {
+            $check->type === ReportCheckType::SignedData => "This report has no signed data. Reports made before Chronicle 1.17.0 don't, so the numbers\n"
+                .'  on the page cannot be checked. If it was made with a later version, it was changed.',
+            // A signing key of ours that cannot be used, see ReportVerifier.
+            $check->detail !== null => $this->label($check->type).': could not be checked. '.ConsoleText::plain($check->detail),
+            default => $this->label($check->type).': not checked, because of the failure above',
+        };
     }
 
     private function label(ReportCheckType $type): string

@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Chronicle\Signing;
 
 use Chronicle\Contracts\SigningProvider;
+use Chronicle\Exceptions\SigningKeyUnusableException;
 use Chronicle\Exceptions\UnknownSigningKeyException;
+use Throwable;
 
 /**
  * KeyRing implementation backed by the chronicle.signing config (keys plus the active key id).
@@ -34,7 +36,11 @@ final class ConfigKeyRing implements KeyRing
     {
         foreach ($this->config['keys'] as $id => $keyConfig) {
             if (($keyConfig['algorithm'] ?? null) === $algorithm && (string) $id === (string) $keyId) {
-                return $this->resolveById((string) $id);
+                try {
+                    return $this->resolveById((string) $id);
+                } catch (Throwable $e) {
+                    throw new SigningKeyUnusableException((string) $id, $algorithm, $e);
+                }
             }
         }
 

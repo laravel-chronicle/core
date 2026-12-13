@@ -246,11 +246,11 @@ final class SigningCheck implements DoctorCheck
                 ->orderBy('id', $direction)
                 ->firstOrFail();
 
-            try {
-                $failure = $this->checkpointSignatureFailure($checkpoint, $this->ring);
-            } catch (Throwable $e) {
+            $failure = $this->checkpointSignatureFailure($checkpoint, $this->ring, $unusable);
+
+            if ($unusable !== null) {
                 return DoctorResult::failure(
-                    "The signature of a stored checkpoint can't be verified with $keyId: ".$e->getMessage(),
+                    "The signature of a stored checkpoint can't be verified with $keyId: ".$unusable->getPrevious()?->getMessage(),
                     "Check the public_key of $keyId. A PEM needs real line breaks.",
                 );
             }

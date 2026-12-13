@@ -21,6 +21,8 @@ final class ExportVerificationResult
 
     protected ?string $stream;
 
+    protected ?string $failureDetail = null;
+
     protected function __construct(
         bool $valid,
         ?string $failure = null,
@@ -53,9 +55,12 @@ final class ExportVerificationResult
         );
     }
 
-    public static function failure(string $reason): ExportVerificationResult
+    public static function failure(string $reason, ?string $detail = null): ExportVerificationResult
     {
-        return new ExportVerificationResult(valid: false, failure: $reason);
+        $result = new ExportVerificationResult(valid: false, failure: $reason);
+        $result->failureDetail = $detail;
+
+        return $result;
     }
 
     public function isValid(): bool
@@ -66,6 +71,15 @@ final class ExportVerificationResult
     public function failureCode(): ?string
     {
         return $this->failure;
+    }
+
+    /**
+     * What more is known about the failure, null when nothing is. For
+     * `key_unusable`, which key it is and why it cannot be used.
+     */
+    public function failureDetail(): ?string
+    {
+        return $this->failureDetail;
     }
 
     public function entryCount(): ?int

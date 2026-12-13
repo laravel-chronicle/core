@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Signing;
 
 use Chronicle\Contracts\SigningProvider;
+use Chronicle\Exceptions\SigningKeyUnusableException;
 use Chronicle\Exceptions\UnknownSigningKeyException;
 
 /**
@@ -21,7 +22,8 @@ interface KeyRing
      * Return the provider that can verify an artifact signed with the given
      * algorithm and key ID.
      *
-     * @throws UnknownSigningKeyException
+     * @throws UnknownSigningKeyException when no such key is configured
+     * @throws SigningKeyUnusableException when it is configured but cannot be loaded
      */
     public function resolve(string $algorithm, ?string $keyId): SigningProvider;
 
