@@ -46,6 +46,7 @@ breaking changes between any two versions - see upgrade notes per version.
 ### Fixed
 
 - A key in `chronicle.signing.keys` whose `public_key` is empty or broken stopped `chronicle:verify` and `chronicle:verify-export` with an uncaught `InvalidArgumentException`, without saying which key or what was being checked. A signature that key made now fails as `key_unusable`, a new `VerificationFailure`, with the key and the reason in `failureDetail()` of the result; the commands print both and exit non-zero. It is not `checkpoint_signature_invalid` or `signature_invalid`: the data may be fine. `chronicle:verify-report` shows the signature as not checked. A PEM that openssl only refuses on use counts the same. `KeyRing::resolve()` throws the new `SigningKeyUnusableException` for such a key; `active()` is unchanged (#321).
+- `chronicle:verify --since-last-checkpoint` started from an older checkpoint after a prune, and reported an integrity violation on a healthy ledger once the entries after that checkpoint were pruned too. The `entry_count` of a checkpoint is now the sequence of its last entry: the same number as before, but it no longer drops after a prune. `chronicle:checkpoints:backfill` no longer lowers it either, and repairs counts that dropped when the checkpoint's last entry is still there (#324).
 - `chronicle:report` took the chain head and the first and last entry by entry id. When entries were stored in another order than they were recorded, as the `queued` driver can do, the report showed the hash of an entry that was not the last one, and another chain head than an export of the same ledger. They now follow the chain. Reports made before stay valid: the signature covers the values they show (#319).
 - `CHRONICLE_UI_ENABLED=1`, `=0` or an empty value stopped the application from booting with `must be a boolean, string given`. `1`, `0`, `on`, `off`, `yes`, `no` and empty (off) now work, for `CHRONICLE_AUTH_EVENTS` too (#313).
 - The default reference resolver accepts an `Authenticatable` that is not a model and has no public `id`, as a custom user provider can return. It is recorded by its class and `getAuthIdentifier()`. It was refused with `Unable to resolve Chronicle reference` (#313).
@@ -62,6 +63,7 @@ breaking changes between any two versions - see upgrade notes per version.
 ### Security
 
 - A non-default stream is bound to its name twice: its genesis is `SHA256("chronicle:stream:" + name)`, and its name is part of every entry's hashed payload and of every checkpoint and export signature. An entry, checkpoint or export of one stream cannot be presented as another's. The legacy bare-chain-hash checkpoint signature is accepted for the default stream only.
+- `chronicle:verify --anchors` with `--since-last-checkpoint`, `--from-checkpoint` or `--resume` could leave newer checkpoints out and pass without checking their anchors. It chose them by `entry_count`, which dropped after a prune and is not covered by the checkpoint's signature. Checkpoints are now taken in the order they were created, as `--checkpoints-only` does (GHSA-2c4h-p84v-gwx9).
 
 ---
 

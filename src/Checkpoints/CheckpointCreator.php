@@ -81,11 +81,6 @@ final class CheckpointCreator
             $id = (string) Str::ulid();
             $createdAt = now();
 
-            $entryCount = Chronicle::newEntryQuery()
-                ->where('stream', $stream)
-                ->where('sequence', '<=', $head->sequence)
-                ->count();
-
             // value('id') returns mixed; it is only stored into the create()
             // attributes array (no cast), so no narrowing annotation is needed.
             $previousCheckpointId = Checkpoint::query()
@@ -113,7 +108,9 @@ final class CheckpointCreator
                 'algorithm' => $this->signer->algorithm(),
                 'key_id' => $this->signer->keyId(),
                 'head_id' => $head->id,
-                'entry_count' => $entryCount,
+                // The sequence counts every entry the stream has had, also those
+                // that were pruned since.
+                'entry_count' => $head->sequence,
                 'previous_checkpoint_id' => $previousCheckpointId,
                 'created_at' => $createdAt,
             ]);

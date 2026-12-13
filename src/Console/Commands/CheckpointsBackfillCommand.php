@@ -63,10 +63,8 @@ final class CheckpointsBackfillCommand extends Command
                 continue;
             }
 
-            $entryCount = Chronicle::newEntryQuery()
-                ->where('stream', $stream)
-                ->where('sequence', '<=', $head->sequence)
-                ->count();
+            // As CheckpointCreator stores it: pruned entries count as well.
+            $entryCount = $head->sequence;
 
             $needsColumns = $checkpoint->head_id !== $head->id
                 || $checkpoint->entry_count !== $entryCount
