@@ -10,6 +10,7 @@ use Chronicle\Exceptions\UnknownSigningKeyException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
 use Chronicle\Streams\StreamName;
+use Chronicle\Streams\StreamSchema;
 use DateTimeImmutable;
 use DateTimeInterface;
 use Illuminate\Support\Carbon;
@@ -39,6 +40,7 @@ class ComplianceReport
         string $stream = StreamName::DEFAULT,
     ): ComplianceReportResult {
         StreamName::validate($stream);
+        StreamSchema::assertReadable();
 
         $generatedAt = Carbon::now('UTC');
 

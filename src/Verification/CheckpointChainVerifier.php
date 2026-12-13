@@ -10,6 +10,7 @@ use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
 use Chronicle\Streams\StreamName;
+use Chronicle\Streams\StreamSchema;
 use JsonException;
 
 /**
@@ -54,6 +55,8 @@ final class CheckpointChainVerifier
      */
     public function verify(?callable $onProgress = null): VerificationResult
     {
+        StreamSchema::assertReadable();
+
         $result = new VerificationResult;
         $count = 0;
 

@@ -6,6 +6,7 @@ namespace Chronicle\Exports;
 
 use Chronicle\Exceptions\ExportWriteException;
 use Chronicle\Streams\StreamName;
+use Chronicle\Streams\StreamSchema;
 use JsonException;
 
 /**
@@ -40,6 +41,7 @@ class ExportManager
     public function export(string $path, string $stream = StreamName::DEFAULT): ExportResult
     {
         StreamName::validate($stream);
+        StreamSchema::assertReadable();
 
         if (! is_dir($path) && ! @mkdir($path, 0700, true) && ! is_dir($path)) {
             $error = error_get_last();

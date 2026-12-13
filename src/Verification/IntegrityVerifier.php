@@ -11,6 +11,7 @@ use Chronicle\Facades\Chronicle;
 use Chronicle\Hashing\ChainHasher;
 use Chronicle\Signing\KeyRing;
 use Chronicle\Streams\StreamName;
+use Chronicle\Streams\StreamSchema;
 use Chronicle\Support\CanonicalPayloadSerializer;
 use InvalidArgumentException;
 use JsonException;
@@ -77,6 +78,18 @@ final class IntegrityVerifier
      */
     public function verify(?callable $onProgress = null): VerificationResult
     {
+        StreamSchema::assertReadable();
+
+        return $this->verifyWhole($onProgress);
+    }
+
+    /**
+     * @param  callable(int $processed): void|null  $onProgress
+     *
+     * @throws JsonException
+     */
+    protected function verifyWhole(?callable $onProgress): VerificationResult
+    {
         return $this->announce(
             $this->walk(previousChain: ChainHasher::genesis($this->stream), afterSequence: 0, onProgress: $onProgress),
             VerificationScope::Full,
@@ -94,6 +107,8 @@ final class IntegrityVerifier
      */
     public function verifyFrom(Checkpoint $checkpoint, ?callable $onProgress = null): VerificationResult
     {
+        StreamSchema::assertReadable();
+
         return $this->announce($this->walkFrom($checkpoint, $onProgress), VerificationScope::FromCheckpoint);
     }
 
@@ -154,19 +169,21 @@ final class IntegrityVerifier
      */
     public function verifyRetained(?callable $onProgress = null): VerificationResult
     {
+        StreamSchema::assertReadable();
+
         $pruned = new PrunedStream($this->stream);
         $completeFrom = $pruned->completeFrom();
         $checkpoint = $completeFrom === null ? null : $pruned->oldestCheckpointFrom($completeFrom);
 
         if ($completeFrom === null || $checkpoint === null) {
-            return $this->verify($onProgress);
+            return $this->verifyWhole($onProgress);
         }
 
         $walked = $this->walkRemaining($checkpoint, $completeFrom);
         $through = (int) $walked->toSequence();
 
         if ($walked->isValid() && $through <= $completeFrom) {
-            return $this->verify($onProgress);
+            return $this->verifyWhole($onProgress);
         }
 
         if ($walked->isValid()) {
@@ -196,6 +213,8 @@ final class IntegrityVerifier
      */
     public function verifyRemaining(Checkpoint $checkpoint, int $completeFrom): VerificationResult
     {
+        StreamSchema::assertReadable();
+
         return $this->announce($this->walkRemaining($checkpoint, $completeFrom), VerificationScope::FromCheckpoint);
     }
 
@@ -252,6 +271,8 @@ final class IntegrityVerifier
         string $expectedEndingChain,
         ?callable $onProgress = null,
     ): VerificationResult {
+        StreamSchema::assertReadable();
+
         return $this->announce($this->walk(
             previousChain: $previousChain,
             afterSequence: $afterSequence,
@@ -293,6 +314,8 @@ final class IntegrityVerifier
                 "Invalid entry range [$fromSequence, $toSequence]: require 1 <= fromSequence <= toSequence."
             );
         }
+
+        StreamSchema::assertReadable();
 
         return $this->announce($this->walkRange($fromSequence, $toSequence, $onProgress), VerificationScope::EntryRange);
     }

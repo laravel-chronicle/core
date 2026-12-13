@@ -2,22 +2,30 @@
 
 declare(strict_types=1);
 
+use Chronicle\Checkpoints\Checkpoint;
+use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Entry\Entry;
 use Chronicle\Entry\PendingEntry;
 use Chronicle\Events\EntryRejected;
 use Chronicle\Exceptions\StreamsNotMigratedException;
+use Chronicle\Exports\ExportManager;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Hashing\ChainHasher;
 use Chronicle\Jobs\PersistChronicleEntryJob;
 use Chronicle\Pipeline\ChainHashEntry;
+use Chronicle\Reports\ComplianceReport;
 use Chronicle\Storage\DatabaseDriver;
 use Chronicle\Streams\StreamSchema;
+use Chronicle\Verification\CheckpointChainVerifier;
+use Chronicle\Verification\EntryVerifier;
 use Chronicle\Verification\IntegrityVerifier;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /*
  * The new code on the old schema: a deploy that switches the code first and
@@ -311,4 +319,82 @@ it('inspects nothing and rethrows a database error on a migrated ledger', functi
     expect(fn () => StreamSchema::writing($db, $entry, fn () => $db->transaction(fn () => $db->select('select * from chronicle_no_such_table'))))
         ->toThrow(QueryException::class, 'chronicle_no_such_table')
         ->and($entry->streamSchema())->toBeNull();
+});
+
+/*
+ * Reading the ledger before the stream column is there. On SQLite a filter on
+ * the missing column compares the text 'stream' and finds nothing, so a
+ * verifier passed without reading an entry (#329). PostgreSQL and MySQL
+ * stopped with a raw database error.
+ */
+
+/**
+ * @return array{Checkpoint, string, string}
+ */
+function ledgerToReadBeforeMigration(): array
+{
+    recordBeforeMigration('ledger.second');
+    $checkpoint = app(CheckpointCreator::class)->create();
+    $path = sys_get_temp_dir().'/chronicle-unmigrated-'.Str::uuid();
+
+    return [$checkpoint, (string) Entry::query()->orderBy('sequence')->value('id'), $path];
+}
+
+it('refuses to verify, export or report before the stream column is there, naming the migrations to run', function (Closure $read) {
+    [$checkpoint, $id, $path] = ledgerToReadBeforeMigration();
+
+    rollBackStreamMigrations();
+
+    try {
+        expect(fn () => $read($checkpoint, $id, $path))->toThrow(
+            StreamsNotMigratedException::class,
+            'Chronicle cannot read the ledger: the [add_stream_to_chronicle_tables] and [create_chronicle_streams_table] migrations have not run yet.',
+        );
+    } finally {
+        File::deleteDirectory($path);
+    }
+})->with([
+    'verify' => [fn () => app(IntegrityVerifier::class)->verify()],
+    'verifyRetained' => [fn () => app(IntegrityVerifier::class)->verifyRetained()],
+    'verifyFrom' => [fn (Checkpoint $checkpoint) => app(IntegrityVerifier::class)->verifyFrom($checkpoint)],
+    'verifyRemaining' => [fn (Checkpoint $checkpoint) => app(IntegrityVerifier::class)->verifyRemaining($checkpoint, 1)],
+    'verifySegment' => [fn (Checkpoint $checkpoint) => app(IntegrityVerifier::class)->verifySegment(ChainHasher::genesis(), 0, 2, $checkpoint->chain_hash)],
+    'verifyEntryRange' => [fn () => app(IntegrityVerifier::class)->verifyEntryRange(1, 2)],
+    'checkpoint chain' => [fn () => app(CheckpointChainVerifier::class)->verify()],
+    'one entry' => [fn (Checkpoint $checkpoint, string $id) => app(EntryVerifier::class)->verify($id)],
+    'export' => [fn (Checkpoint $checkpoint, string $id, string $path) => app(ExportManager::class)->export($path)],
+    'report' => [fn (Checkpoint $checkpoint, string $id, string $path) => app(ComplianceReport::class)->generate($path.'.html')],
+]);
+
+it('names only the stream column migration when the registry is there', function () {
+    ledgerToReadBeforeMigration();
+
+    // The index on (stream, created_at) goes first: the column cannot be dropped under it.
+    streamMigration(STREAM_MIGRATIONS[2])->down();
+    streamMigration(STREAM_MIGRATIONS[0])->down();
+    leaveTransactionEndedBySchemaChange();
+
+    expect(Schema::hasTable('chronicle_streams'))->toBeTrue();
+
+    expect(fn () => app(IntegrityVerifier::class)->verify())->toThrow(
+        StreamsNotMigratedException::class,
+        'Chronicle cannot read the ledger: the [add_stream_to_chronicle_tables] migration has not run yet.',
+    );
+});
+
+it('verifies and exports while only the registry is missing', function () {
+    [, , $path] = ledgerToReadBeforeMigration();
+
+    rollBackStreamMigrations(downTo: 1);
+
+    try {
+        $verification = app(IntegrityVerifier::class)->verify();
+
+        expect($verification->isValid())->toBeTrue()
+            ->and($verification->checked())->toBe(2)
+            ->and(app(CheckpointChainVerifier::class)->verify()->isValid())->toBeTrue()
+            ->and(app(ExportManager::class)->export($path)->entryCount)->toBe(2);
+    } finally {
+        File::deleteDirectory($path);
+    }
 });
