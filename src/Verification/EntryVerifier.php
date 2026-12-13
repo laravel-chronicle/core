@@ -7,6 +7,7 @@ namespace Chronicle\Verification;
 use Chronicle\Entry\Entry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Hashing\ChainHasher;
+use Chronicle\Streams\StreamSchema;
 use Chronicle\Support\CanonicalPayloadSerializer;
 use JsonException;
 
@@ -32,6 +33,8 @@ final class EntryVerifier
      */
     public function verify(string $id): EntryVerificationResult
     {
+        StreamSchema::assertReadable();
+
         $result = $this->check($id);
 
         $this->fire(VerificationEvents::forEntry($result));

@@ -6,6 +6,7 @@ namespace Chronicle\Streams;
 
 use Chronicle\Entry\PendingEntry;
 use Chronicle\Exceptions\StreamsNotMigratedException;
+use Chronicle\Facades\Chronicle;
 use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
@@ -69,6 +70,26 @@ final class StreamSchema
             $schema->hasColumn(Config::string('chronicle.tables.entries', 'chronicle_entries'), 'stream'),
             $schema->hasTable(Config::string('chronicle.tables.streams', 'chronicle_streams')),
         );
+    }
+
+    /**
+     * Stop a read of the ledger when the `stream` column is not there yet.
+     *
+     * Every read filters on that column. On SQLite a filter on a column that
+     * is missing compares the quoted name as text and finds nothing, so a
+     * verifier would pass without reading an entry; other drivers stop with a
+     * database error. The registry is not read here: without it the ledger
+     * reads as it did before streams.
+     *
+     * @throws StreamsNotMigratedException
+     */
+    public static function assertReadable(): void
+    {
+        $schema = self::inspect(Chronicle::newEntryQuery()->getConnection());
+
+        if (! $schema->streamColumn) {
+            throw StreamsNotMigratedException::forReading($schema->pendingMigrations());
+        }
     }
 
     public function isCurrent(): bool
