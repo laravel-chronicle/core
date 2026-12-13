@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Chronicle\Auth\AuthEventRecorder;
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Checkpoints\CheckpointCreator;
+use Chronicle\Doctor\Doctor;
+use Chronicle\Doctor\DoctorResult;
 use Chronicle\Entry\PendingEntry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Tests\Fakes\FakeSqsQueue;
@@ -211,4 +213,27 @@ function recordAuthEvents(array $config = []): void
     config(['chronicle.auth_events' => ['enabled' => true, ...$config]]);
 
     Event::subscribe(AuthEventRecorder::class);
+}
+
+/**
+ * What chronicle:doctor finds in one group, as "status: message".
+ *
+ * @return list<string>
+ */
+function doctorResults(string $group, int $maxAgeDays = 7): array
+{
+    return array_map(
+        fn (DoctorResult $result) => "{$result->status->value}: $result->message",
+        app(Doctor::class)->run($maxAgeDays)[$group] ?? [],
+    );
+}
+
+/**
+ * The fixes it gives there.
+ *
+ * @return list<string|null>
+ */
+function doctorFixes(string $group, int $maxAgeDays = 7): array
+{
+    return array_map(fn (DoctorResult $result) => $result->fix, app(Doctor::class)->run($maxAgeDays)[$group] ?? []);
 }

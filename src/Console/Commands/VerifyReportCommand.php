@@ -7,8 +7,8 @@ namespace Chronicle\Console\Commands;
 use Chronicle\Reports\ReportCheck;
 use Chronicle\Reports\ReportCheckType;
 use Chronicle\Reports\ReportVerifier;
+use Chronicle\Support\ConsoleText;
 use Illuminate\Console\Command;
-use Symfony\Component\Console\Formatter\OutputFormatter;
 
 /**
  * Verify a compliance report, for example before it is sent to an auditor.
@@ -65,12 +65,12 @@ final class VerifyReportCommand extends Command
 
     private function passed(ReportCheck $check): string
     {
-        return $this->label($check->type).($check->detail === null ? '' : ' ('.$this->plain($check->detail).')');
+        return $this->label($check->type).($check->detail === null ? '' : ' ('.ConsoleText::plain($check->detail).')');
     }
 
     private function failed(ReportCheck $check): string
     {
-        $detail = $this->plain((string) $check->detail);
+        $detail = ConsoleText::plain((string) $check->detail);
 
         return $this->label($check->type).': '.match ($check->type) {
             ReportCheckType::ReportHash => 'it is not the SHA-256 of the signed data',
@@ -97,16 +97,5 @@ final class VerifyReportCommand extends Command
             ReportCheckType::Page => 'Rest of the page',
             ReportCheckType::SignedData => 'Signed data',
         };
-    }
-
-    /**
-     * Text from the report, so that a changed one cannot color the output or
-     * add lines to it.
-     */
-    private function plain(string $text): string
-    {
-        $text = (string) preg_replace('/\p{C}/u', '?', mb_scrub($text, 'UTF-8'));
-
-        return OutputFormatter::escape((string) preg_replace('/\p{Z}+/u', ' ', $text));
     }
 }
