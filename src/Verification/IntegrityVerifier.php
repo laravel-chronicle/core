@@ -204,21 +204,9 @@ final class IntegrityVerifier
      * The entry after a gap cannot be tied to the one before it, which is gone.
      * Gaps are accepted up to $completeFrom only.
      *
-     * @internal
-     *
      * @param  Checkpoint  $checkpoint  The oldest one whose last entry is still there
      * @param  int  $completeFrom  The sequence from which no entry may be missing
      *
-     * @throws JsonException
-     */
-    public function verifyRemaining(Checkpoint $checkpoint, int $completeFrom): VerificationResult
-    {
-        StreamSchema::assertReadable();
-
-        return $this->announce($this->walkRemaining($checkpoint, $completeFrom), VerificationScope::FromCheckpoint);
-    }
-
-    /**
      * @throws JsonException
      */
     protected function walkRemaining(Checkpoint $checkpoint, int $completeFrom): VerificationResult
