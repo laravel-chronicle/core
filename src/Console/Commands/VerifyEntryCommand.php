@@ -603,15 +603,26 @@ final class VerifyEntryCommand extends Command
 
         if ($failed) {
             // A pruned stream cannot pass a walk from its start any more, and
-            // the failure would hold for good: everything that is left is
-            // verified instead, when a checkpoint is left to hold it against.
+            // the failure would hold for good: what is left is verified
+            // instead, when a checkpoint is left to hold it against. Only what
+            // the chain binds counts, from the entry after the first one left,
+            // see IntegrityVerifier::verifyRetained().
             $pruned = new PrunedStream($this->stream);
             $completeFrom = $pruned->completeFrom();
             $oldest = $completeFrom === null ? null : $pruned->oldestCheckpointFrom($completeFrom);
 
+            // Only the oldest entry is left: nothing ties it to the chain, so
+            // there is nothing to verify, which is not a violation either. The
+            // failure holds until an entry after it can be.
+            if ($oldest !== null && ! Chronicle::newEntryQuery()->where('stream', $this->stream)->where('sequence', '>', $completeFrom)->exists()) {
+                $this->error("A verification failed since the last full pass, and entries before sequence $completeFrom are gone. Nothing after sequence $completeFrom is left, and nothing the chain binds can be verified before the next entry is recorded.");
+
+                return self::FAILURE;
+            }
+
             $this->warn($oldest === null
                 ? 'A verification failed since the last full pass; running full verification.'
-                : "A verification failed since the last full pass, and entries before sequence $completeFrom are gone; verifying everything that is left.");
+                : "A verification failed since the last full pass, and entries before sequence $completeFrom are gone; verifying what is left from sequence ".($completeFrom + 1).', the first entry the chain binds.');
 
             // The walk reads entries and checkpoints, not anchors. When what
             // failed was an anchor check, passing without it would leave a
@@ -629,7 +640,7 @@ final class VerifyEntryCommand extends Command
 
             return $oldest === null
                 ? $this->verifyLedger($verifier)
-                : $this->reportIncremental($verifier->verifyRemaining($oldest, (int) $completeFrom), 'resume');
+                : $this->reportIncremental($verifier->verifyRetained(), 'resume');
         }
 
         if ($this->resumePoint === null) {

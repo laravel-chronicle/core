@@ -9,6 +9,7 @@ use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Events\VerificationPassed;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Lifecycle\LegalHold;
+use Chronicle\Support\CanonicalPayloadSerializer;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -55,11 +56,12 @@ it('resumes on a pruned ledger after a failed run', function () {
     prunedWithFailedRun();
 
     $this->artisan('chronicle:verify', ['--resume' => true])
-        ->expectsOutput('A verification failed since the last full pass, and entries before sequence 7 are gone; verifying everything that is left.')
-        ->expectsOutputToContain('Records checked: 6')
+        ->expectsOutput('A verification failed since the last full pass, and entries before sequence 7 are gone; verifying what is left from sequence 8, the first entry the chain binds.')
+        ->expectsOutputToContain('Records checked: 5')
         ->assertSuccessful();
 
     expect(Chronicle::lastVerification()?->isPassed())->toBeTrue()
+        ->and(Chronicle::lastVerification()?->verified_count)->toBe(5)
         ->and(Chronicle::lastVerification()?->mode)->toBe('resume')
         ->and(Chronicle::lastVerification()?->last_checkpoint_id)->not->toBeNull();
 
@@ -71,13 +73,35 @@ it('resumes on a pruned ledger after a failed run', function () {
         ->assertSuccessful();
 });
 
-it('reports every sequence that was left as verified', function () {
+it('reports the sequences the chain binds as verified, not the first one left', function () {
     prunedWithFailedRun();
     Event::fake([VerificationPassed::class]);
 
     $this->artisan('chronicle:verify', ['--resume' => true])->assertSuccessful();
 
-    Event::assertDispatched(fn (VerificationPassed $event) => $event->fromSequence === 7 && $event->toSequence === 12);
+    Event::assertDispatched(fn (VerificationPassed $event) => $event->fromSequence === 8 && $event->toSequence === 12);
+});
+
+it('fails when nothing the chain binds is left, though the one entry left is forged to match its hash', function () {
+    foreach (range(1, 3) as $ignored) {
+        resumableSegment();
+    }
+
+    entriesOf()->where('sequence', '<=', 11)->delete();
+    $this->artisan('chronicle:verify')->assertExitCode(1);
+
+    // As a forger would: the entry and its payload hash changed to match.
+    $payload = json_decode((string) entriesOf()->where('sequence', 12)->value('payload'), true);
+    $payload['action'] = 'forged.action';
+    entriesOf()->where('sequence', 12)->update([
+        'payload' => json_encode($payload),
+        'action' => 'forged.action',
+        'payload_hash' => hash('sha256', app(CanonicalPayloadSerializer::class)->serialize($payload)),
+    ]);
+
+    $this->artisan('chronicle:verify', ['--resume' => true])->assertExitCode(1);
+
+    expect(Chronicle::lastVerification()?->isPassed())->toBeFalse();
 });
 
 it('still fails on a changed entry in what is left', function (int $sequence) {
@@ -155,8 +179,10 @@ it('resumes past the gaps that entries under a legal hold leave', function (arra
         $hold->update(['released_at' => now()]);
     }
 
+    // The held entries are read, but nothing ties them to the chain: only
+    // 10-12 count, after 9, the first entry after the gap.
     $this->artisan('chronicle:verify', ['--resume' => true])
-        ->expectsOutputToContain('Records checked: 6')
+        ->expectsOutputToContain('Records checked: 3')
         ->assertSuccessful();
 
     // The held entries are read as well.
@@ -200,7 +226,7 @@ it('resumes each pruned stream on its own', function () {
 
     $this->artisan('chronicle:verify', ['--all-streams' => true, '--resume' => true])->assertSuccessful();
 
-    expect(Chronicle::lastVerification('tenant:1')?->verified_count)->toBe(4);
+    expect(Chronicle::lastVerification('tenant:1')?->verified_count)->toBe(3);
 });
 
 it('still checks the anchors it owes on a pruned ledger', function () {
@@ -223,7 +249,26 @@ it('still checks the anchors it owes on a pruned ledger', function () {
     app(CheckpointAnchorer::class)->anchor($unanchored, 'null');
 
     $this->artisan('chronicle:verify', ['--resume' => true])
-        ->expectsOutputToContain('Records checked: 6')
+        ->expectsOutputToContain('Records checked: 5')
         ->expectsOutputToContain('Anchors verified: 1')
+        ->assertSuccessful();
+});
+
+it('says nothing can be verified when only the oldest entry is left, without calling it a violation', function () {
+    resumableSegment();
+    entriesOf()->where('sequence', '<=', 3)->delete();
+    $this->artisan('chronicle:verify')->assertExitCode(1);
+
+    $this->artisan('chronicle:verify', ['--resume' => true])
+        ->expectsOutput('A verification failed since the last full pass, and entries before sequence 4 are gone. Nothing after sequence 4 is left, and nothing the chain binds can be verified before the next entry is recorded.')
+        ->doesntExpectOutput('Integrity violation detected.')
+        ->assertExitCode(1);
+
+    expect(Chronicle::lastVerification()?->isPassed())->toBeFalse();
+
+    recordInStream('default');
+
+    $this->artisan('chronicle:verify', ['--resume' => true])
+        ->expectsOutputToContain('Records checked: 1')
         ->assertSuccessful();
 });

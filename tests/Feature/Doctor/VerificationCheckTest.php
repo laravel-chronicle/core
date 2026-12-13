@@ -152,10 +152,13 @@ it('gives fixes that work on a pruned ledger', function (string $stream, string 
 })->with([['default', ''], ['tenant:1', ' --all-streams']]);
 
 it('is satisfied after the fix for many streams, also when they were pruned', function () {
+    // Three entries each: with only the oldest entry left, nothing the chain
+    // binds would be left to verify.
     foreach (range(1, 7) as $i) {
         recordInStream("tenant:$i");
         recordInStream("tenant:$i");
         app(CheckpointCreator::class)->create("tenant:$i");
+        recordInStream("tenant:$i");
     }
 
     DB::table('chronicle_entries')->where('sequence', 1)->delete();

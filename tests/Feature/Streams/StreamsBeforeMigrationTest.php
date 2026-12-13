@@ -357,7 +357,6 @@ it('refuses to verify, export or report before the stream column is there, namin
     'verify' => [fn () => app(IntegrityVerifier::class)->verify()],
     'verifyRetained' => [fn () => app(IntegrityVerifier::class)->verifyRetained()],
     'verifyFrom' => [fn (Checkpoint $checkpoint) => app(IntegrityVerifier::class)->verifyFrom($checkpoint)],
-    'verifyRemaining' => [fn (Checkpoint $checkpoint) => app(IntegrityVerifier::class)->verifyRemaining($checkpoint, 1)],
     'verifySegment' => [fn (Checkpoint $checkpoint) => app(IntegrityVerifier::class)->verifySegment(ChainHasher::genesis(), 0, 2, $checkpoint->chain_hash)],
     'verifyEntryRange' => [fn () => app(IntegrityVerifier::class)->verifyEntryRange(1, 2)],
     'checkpoint chain' => [fn () => app(CheckpointChainVerifier::class)->verify()],
