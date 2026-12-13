@@ -13,6 +13,7 @@ use Chronicle\Doctor\Checks\SigningCheck;
 use Chronicle\Doctor\Checks\VerificationCheck;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -132,12 +133,14 @@ final readonly class Doctor
 
     /**
      * What went wrong, for one line: the message of a QueryException goes on
-     * with the whole query.
+     * with the whole query, and PostgreSQL quotes it on a line of its own.
      *
      * @internal
      */
     public static function reason(Throwable $e): string
     {
-        return ($e instanceof QueryException ? $e->getPrevious() ?? $e : $e)->getMessage();
+        return $e instanceof QueryException
+            ? Str::before(($e->getPrevious() ?? $e)->getMessage(), "\n")
+            : $e->getMessage();
     }
 }
