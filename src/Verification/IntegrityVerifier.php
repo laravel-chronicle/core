@@ -133,6 +133,32 @@ final class IntegrityVerifier
     }
 
     /**
+     * Verify everything the stream still holds. On a stream that was not pruned
+     * this is verify(). On a pruned one it starts at the first entry that is
+     * left: the entries up to the oldest checkpoint left have to end at the
+     * chain hash it signed, and those after it are walked as usual.
+     * fromSequence() on the result is the first entry read.
+     *
+     * It fails as verify() does when no checkpoint is left to hold the entries
+     * against. Nothing records a prune, so entries deleted from the front of a
+     * stream pass as pruned: use verify() where the whole stream has to be there.
+     *
+     * @param  callable(int $processed): void|null  $onProgress  Only called when nothing was pruned
+     *
+     * @throws JsonException
+     */
+    public function verifyRetained(?callable $onProgress = null): VerificationResult
+    {
+        $pruned = new PrunedStream($this->stream);
+        $completeFrom = $pruned->completeFrom();
+        $checkpoint = $completeFrom === null ? null : $pruned->oldestCheckpointFrom($completeFrom);
+
+        return $checkpoint === null
+            ? $this->verify($onProgress)
+            : $this->verifyRemaining($checkpoint, (int) $completeFrom);
+    }
+
+    /**
      * Verify everything that is left of a pruned stream: the entries up to the
      * checkpoint have to end at the chain hash it signed, then those after it
      * are verified as in verifyFrom().
