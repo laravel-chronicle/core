@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Chronicle\Reports;
 
+use Chronicle\Exceptions\SigningKeyUnusableException;
 use Chronicle\Exceptions\UnknownSigningKeyException;
 use Chronicle\Signing\KeyRing;
 use Illuminate\Support\Str;
@@ -84,11 +85,15 @@ class ReportVerifier
 
         try {
             $provider = $this->keyRing->resolve($algorithm, $keyId);
+            $valid = SigningKeyUnusableException::verifying($provider, $reportHash, $signature);
         } catch (UnknownSigningKeyException) {
             return new ReportCheck(ReportCheckType::Signature, false, "no key for $key in the key ring");
+        } catch (SigningKeyUnusableException $e) {
+            // The key is ours and the report's data may be fine: not checked, not failed.
+            return new ReportCheck(ReportCheckType::Signature, null, $e->getMessage());
         }
 
-        return $provider->verify($reportHash, $signature)
+        return $valid
             ? new ReportCheck(ReportCheckType::Signature, true, $key)
             : new ReportCheck(ReportCheckType::Signature, false, "not valid ($key)");
     }

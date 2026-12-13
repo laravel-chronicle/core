@@ -72,10 +72,10 @@ final class CheckpointChainVerifier
                 ->cursor() as $checkpoint
         ) {
             // 1. Signature (shared 1.10 path + legacy fallback).
-            $signatureFailure = $this->checkpointSignatureFailure($checkpoint, $this->keyRing);
+            $signatureFailure = $this->checkpointSignatureFailure($checkpoint, $this->keyRing, $unusable);
 
             if ($signatureFailure !== null) {
-                $result->fail($signatureFailure, $checkpoint->id);
+                $result->fail($signatureFailure, $checkpoint->id, detail: $unusable?->getMessage());
 
                 return $result;
             }

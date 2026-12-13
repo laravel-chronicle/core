@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Chronicle\Console\Commands;
 
 use Chronicle\Streams\StreamName;
+use Chronicle\Support\ConsoleText;
 use Chronicle\Verification\ExportVerifier;
+use Chronicle\Verification\VerificationFailure;
 use Illuminate\Console\Command;
 use JsonException;
 
@@ -41,9 +43,16 @@ final class VerifyExportCommand extends Command
         $result = $verifier->verify($path);
 
         if (! $result->isValid()) {
-            $this->error('Verification failed.');
+            // A key that cannot be used leaves the signature unchecked: the export may be fine.
+            $this->error($result->failureCode() === VerificationFailure::KeyUnusable->value
+                ? 'The signature could not be checked.'
+                : 'Verification failed.');
 
             $this->line('Reason: <comment>'.$result->failureCode().'</comment>');
+
+            if ($result->failureDetail() !== null) {
+                $this->line(ConsoleText::plain($result->failureDetail()));
+            }
 
             return self::FAILURE;
         }

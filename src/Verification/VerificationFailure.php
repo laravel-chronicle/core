@@ -20,6 +20,9 @@ enum VerificationFailure: string
     case CheckpointSignatureInvalid = 'checkpoint_signature_invalid';
     case UnknownKey = 'unknown_key';
 
+    // The key is configured but cannot verify: the signature could not be checked.
+    case KeyUnusable = 'key_unusable';
+
     // Checkpoint-chain / segment
     case CheckpointChainBroken = 'checkpoint_chain_broken';
     case CheckpointHeadMismatch = 'checkpoint_head_mismatch';

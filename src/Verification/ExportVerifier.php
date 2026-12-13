@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Verification;
 
 use Chronicle\Exceptions\InvalidStreamException;
+use Chronicle\Exceptions\SigningKeyUnusableException;
 use Chronicle\Exceptions\UnknownSigningKeyException;
 use Chronicle\Exports\ExportFormat;
 use Chronicle\Exports\ExportSigner;
@@ -173,16 +174,14 @@ readonly class ExportVerifier
 
         try {
             $provider = $this->keyRing->resolve($sigAlgorithm, $sigKeyId);
+            $validSignature = SigningKeyUnusableException::verifying($provider, $canonical, $sign);
         } catch (UnknownSigningKeyException) {
             return ExportVerificationResult::failure(
                 VerificationFailure::UnknownKey->value
             );
+        } catch (SigningKeyUnusableException $e) {
+            return ExportVerificationResult::failure(VerificationFailure::KeyUnusable->value, $e->getMessage());
         }
-
-        $validSignature = $provider->verify(
-            $canonical,
-            $sign,
-        );
 
         if (! $validSignature) {
             return ExportVerificationResult::failure(

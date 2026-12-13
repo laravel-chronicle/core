@@ -13,6 +13,7 @@ use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
 use Chronicle\Streams\StreamName;
+use Chronicle\Support\ConsoleText;
 use Chronicle\Verification\AnchorVerifier;
 use Chronicle\Verification\CheckpointChainVerifier;
 use Chronicle\Verification\EntryVerifier;
@@ -332,9 +333,9 @@ final class VerifyEntryCommand extends Command
             return self::FAILURE;
         }
 
-        $fromFailure = $this->checkpointSignatureFailure($from, $keyRing);
+        $fromFailure = $this->checkpointSignatureFailure($from, $keyRing, $unusable);
         if ($fromFailure !== null) {
-            $this->error("From-checkpoint signature invalid [$fromFailure].");
+            $this->error($this->badBoundSignature('From-checkpoint', $fromFailure, $unusable?->getMessage()));
             $this->recordBadCheckpoint($fromFailure, $from);
 
             return self::FAILURE;
@@ -362,9 +363,9 @@ final class VerifyEntryCommand extends Command
             return self::FAILURE;
         }
 
-        $toFailure = $this->checkpointSignatureFailure($to, $keyRing);
+        $toFailure = $this->checkpointSignatureFailure($to, $keyRing, $unusable);
         if ($toFailure !== null) {
-            $this->error("To-checkpoint signature invalid [$toFailure].");
+            $this->error($this->badBoundSignature('To-checkpoint', $toFailure, $unusable?->getMessage()));
             $this->recordBadCheckpoint($toFailure, $to);
 
             return self::FAILURE;
@@ -424,15 +425,40 @@ final class VerifyEntryCommand extends Command
         return StreamName::isDefault($this->stream) ? '' : " in stream [{$this->stream}]";
     }
 
+    /**
+     * A key that cannot be used leaves a signature unchecked: that is not
+     * an integrity violation, the data may be fine.
+     */
+    protected function reportFailure(VerificationResult $result, string $at): void
+    {
+        $this->error($result->failureType() === VerificationFailure::KeyUnusable->value
+            ? 'A signature could not be checked.'
+            : 'Integrity violation detected.');
+        $this->line('Type: '.$result->failureType());
+        $this->line("$at: ".$result->entryId());
+
+        if ($result->failureDetail() !== null) {
+            $this->line('Reason: '.ConsoleText::plain($result->failureDetail()));
+        }
+    }
+
+    /**
+     * The line for a checkpoint that bounds a range and does not pass.
+     */
+    protected function badBoundSignature(string $bound, string $failure, ?string $detail): string
+    {
+        return $failure === VerificationFailure::KeyUnusable->value
+            ? "$bound signature could not be checked [$failure]: ".ConsoleText::plain((string) $detail)
+            : "$bound signature invalid [$failure].";
+    }
+
     protected function reportIncremental(VerificationResult $result, string $mode): int
     {
         $this->info("Verifying Chronicle ledger ($mode)...");
         $this->newLine();
 
         if ($result->hasFailed()) {
-            $this->error('Integrity violation detected.');
-            $this->line('Type: '.$result->failureType());
-            $this->line('Record: '.$result->entryId());
+            $this->reportFailure($result, 'Record');
             $this->recordResult($mode, $result);
 
             return self::FAILURE;
@@ -468,10 +494,7 @@ final class VerifyEntryCommand extends Command
 
         $this->newLine();
         if ($result->hasFailed()) {
-            $this->error('Integrity violation detected.');
-
-            $this->line('Type: '.$result->failureType());
-            $this->line('Entry: '.$result->entryId());
+            $this->reportFailure($result, 'Entry');
             $this->recordResult('full', $result);
 
             return self::FAILURE;

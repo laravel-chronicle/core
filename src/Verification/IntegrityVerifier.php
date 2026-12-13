@@ -127,10 +127,10 @@ final class IntegrityVerifier
             return $result;
         }
 
-        $signatureFailure = $this->checkpointSignatureFailure($checkpoint, $this->keyRing);
+        $signatureFailure = $this->checkpointSignatureFailure($checkpoint, $this->keyRing, $unusable);
 
         if ($signatureFailure !== null) {
-            $result->fail($signatureFailure, $checkpoint->id);
+            $result->fail($signatureFailure, $checkpoint->id, detail: $unusable?->getMessage());
 
             return $result;
         }
@@ -335,10 +335,10 @@ final class IntegrityVerifier
         // The start anchor's head is excluded from the segment walk, so its
         // signature must be verified here (the walk never re-checks it).
         if ($startCheckpoint !== null) {
-            $startFailure = $this->checkpointSignatureFailure($startCheckpoint, $this->keyRing);
+            $startFailure = $this->checkpointSignatureFailure($startCheckpoint, $this->keyRing, $unusable);
 
             if ($startFailure !== null) {
-                $result->fail($startFailure, $startCheckpoint->id);
+                $result->fail($startFailure, $startCheckpoint->id, detail: $unusable?->getMessage());
 
                 return $result;
             }
@@ -359,10 +359,10 @@ final class IntegrityVerifier
                 : $this->walk(previousChain: $previousChain, afterSequence: 0, onProgress: $onProgress);
         }
 
-        $endFailure = $this->checkpointSignatureFailure($endCheckpoint, $this->keyRing);
+        $endFailure = $this->checkpointSignatureFailure($endCheckpoint, $this->keyRing, $unusable);
 
         if ($endFailure !== null) {
-            $result->fail($endFailure, $endCheckpoint->id);
+            $result->fail($endFailure, $endCheckpoint->id, detail: $unusable?->getMessage());
 
             return $result;
         }
@@ -490,10 +490,10 @@ final class IntegrityVerifier
                     return $result;
                 }
 
-                $signatureFailure = $this->checkpointSignatureFailure($checkpoint, $this->keyRing);
+                $signatureFailure = $this->checkpointSignatureFailure($checkpoint, $this->keyRing, $unusable);
 
                 if ($signatureFailure !== null) {
-                    $result->fail($signatureFailure, $entry->id, $sequence);
+                    $result->fail($signatureFailure, $entry->id, $sequence, $unusable?->getMessage());
 
                     return $result;
                 }

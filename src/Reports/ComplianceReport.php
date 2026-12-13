@@ -6,6 +6,7 @@ namespace Chronicle\Reports;
 
 use Carbon\CarbonInterface;
 use Chronicle\Entry\Entry;
+use Chronicle\Exceptions\SigningKeyUnusableException;
 use Chronicle\Exceptions\UnknownSigningKeyException;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Signing\KeyRing;
@@ -178,12 +179,10 @@ class ComplianceReport
         ?string $keyId
     ): bool {
         try {
-            $provider = $this->keyRing->resolve($algorithm, $keyId);
-        } catch (UnknownSigningKeyException) {
+            return SigningKeyUnusableException::verifying($this->keyRing->resolve($algorithm, $keyId), $reportHash, $signature);
+        } catch (UnknownSigningKeyException|SigningKeyUnusableException) {
             return false;
         }
-
-        return $provider->verify($reportHash, $signature);
     }
 
     /**

@@ -34,6 +34,11 @@ final class VerificationResult
     protected ?int $failureSequence = null;
 
     /**
+     * What more is known about the failure, such as why a key cannot be used.
+     */
+    protected ?string $failureDetail = null;
+
+    /**
      * The anchor an anchor verification failed at.
      */
     protected ?AnchorFailure $anchorFailure = null;
@@ -54,12 +59,13 @@ final class VerificationResult
      * Mark verification as failed, at an entry when its sequence is given and
      * at a checkpoint otherwise.
      */
-    public function fail(string $type, string $entryId, ?int $sequence = null): void
+    public function fail(string $type, string $entryId, ?int $sequence = null, ?string $detail = null): void
     {
         $this->valid = false;
         $this->failureType = $type;
         $this->entryId = $entryId;
         $this->failureSequence = $sequence;
+        $this->failureDetail = $detail;
     }
 
     /**
@@ -127,6 +133,15 @@ final class VerificationResult
     public function failureSequence(): ?int
     {
         return $this->failureSequence;
+    }
+
+    /**
+     * What more is known about the failure, null when nothing is. For
+     * `key_unusable`, which key it is and why it cannot be used.
+     */
+    public function failureDetail(): ?string
+    {
+        return $this->failureDetail;
     }
 
     /**
