@@ -134,14 +134,19 @@ final class IntegrityVerifier
 
     /**
      * Verify everything the stream still holds. On a stream that was not pruned
-     * this is verify(). On a pruned one it starts at the first entry that is
-     * left: the entries up to the oldest checkpoint left have to end at the
-     * chain hash it signed, and those after it are walked as usual.
-     * fromSequence() on the result is the first entry read.
+     * this is verify(). On a pruned one the entries up to the oldest checkpoint
+     * left have to end at the chain hash it signed, and those after it are
+     * walked as usual.
+     *
+     * The first entry after the last gap has no previous entry left to tie it
+     * to the chain, and neither do entries a legal hold kept in front of the
+     * gap: only their own hash is checked. The result covers what the chain
+     * binds, from the entry after that one, and fromSequence() says where.
      *
      * It fails as verify() does when no checkpoint is left to hold the entries
-     * against. Nothing records a prune, so entries deleted from the front of a
-     * stream pass as pruned: use verify() where the whole stream has to be there.
+     * against, or nothing after the first entry left. Nothing records a prune,
+     * so entries deleted from the front of a stream pass as pruned: use
+     * verify() where the whole stream has to be there.
      *
      * @param  callable(int $processed): void|null  $onProgress  Only called when nothing was pruned
      *
@@ -153,9 +158,25 @@ final class IntegrityVerifier
         $completeFrom = $pruned->completeFrom();
         $checkpoint = $completeFrom === null ? null : $pruned->oldestCheckpointFrom($completeFrom);
 
-        return $checkpoint === null
-            ? $this->verify($onProgress)
-            : $this->verifyRemaining($checkpoint, (int) $completeFrom);
+        if ($completeFrom === null || $checkpoint === null) {
+            return $this->verify($onProgress);
+        }
+
+        $walked = $this->walkRemaining($checkpoint, $completeFrom);
+        $through = (int) $walked->toSequence();
+
+        if ($walked->isValid() && $through <= $completeFrom) {
+            return $this->verify($onProgress);
+        }
+
+        if ($walked->isValid()) {
+            // After the first entry left nothing may be missing, so the count is the span.
+            $walked = new VerificationResult;
+            $walked->covering($completeFrom + 1, $through);
+            $walked->success($through - $completeFrom);
+        }
+
+        return $this->announce($walked, VerificationScope::FromCheckpoint);
     }
 
     /**

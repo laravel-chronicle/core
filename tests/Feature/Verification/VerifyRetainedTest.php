@@ -6,6 +6,7 @@ use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Events\VerificationPassed;
 use Chronicle\Lifecycle\LegalHold;
+use Chronicle\Support\CanonicalPayloadSerializer;
 use Chronicle\Verification\IntegrityVerifier;
 use Chronicle\Verification\VerificationResult;
 use Chronicle\Verification\VerificationScope;
@@ -49,6 +50,22 @@ function prunedTo7(string $stream = 'default'): void
     retainedEntries($stream)->where('sequence', '<=', 6)->delete();
 }
 
+/**
+ * Change an entry and its payload hash to match, as a forger would: only the
+ * chain can tell.
+ */
+function forgeEntry(int $sequence, string $stream = 'default'): void
+{
+    $payload = json_decode((string) retainedEntries($stream)->where('sequence', $sequence)->value('payload'), true);
+    $payload['action'] = 'forged.action';
+
+    retainedEntries($stream)->where('sequence', $sequence)->update([
+        'payload' => json_encode($payload),
+        'action' => 'forged.action',
+        'payload_hash' => hash('sha256', app(CanonicalPayloadSerializer::class)->serialize($payload)),
+    ]);
+}
+
 function retained(string $stream = 'default'): VerificationResult
 {
     return app(IntegrityVerifier::class)->forStream($stream)->verifyRetained();
@@ -78,14 +95,52 @@ it('verifies what is left of a pruned stream', function () {
 
     $result = retained();
 
+    // Entry 7 has no previous entry left to tie it to the chain: the chain
+    // binds what follows it.
     expect($result->isValid())->toBeTrue()
-        ->and([$result->checked(), $result->fromSequence(), $result->toSequence()])->toBe([6, 7, 12])
+        ->and([$result->checked(), $result->fromSequence(), $result->toSequence()])->toBe([5, 8, 12])
         ->and(app(IntegrityVerifier::class)->verify()->isValid())->toBeFalse();
 
-    Event::assertDispatched(fn (VerificationPassed $event) => $event->fromSequence === 7 && $event->toSequence === 12);
+    Event::assertDispatched(fn (VerificationPassed $event) => $event->checked === 5 && $event->fromSequence === 8 && $event->toSequence === 12);
 });
 
-it('fails on a changed entry in what is left', function (int $sequence) {
+it('fails on a forged entry the chain binds', function (int $sequence) {
+    prunedTo7();
+    forgeEntry($sequence);
+
+    expect(retained()->isValid())->toBeFalse();
+})->with(['the head of the oldest checkpoint left' => 8, 'a later one' => 10, 'the last one' => 12]);
+
+it('does not count the first entry left as verified', function () {
+    prunedTo7();
+    forgeEntry(7);
+
+    expect(retained()->fromSequence())->toBe(8);
+});
+
+it('starts after the head of a checkpoint when that is the first entry left', function () {
+    foreach (range(1, 3) as $ignored) {
+        retainedSegment();
+    }
+
+    retainedEntries()->where('sequence', '<=', 7)->delete();
+    $result = retained();
+
+    expect($result->isValid())->toBeTrue()
+        ->and([$result->checked(), $result->fromSequence(), $result->toSequence()])->toBe([4, 9, 12]);
+});
+
+it('fails when nothing the chain binds is left', function () {
+    foreach (range(1, 3) as $ignored) {
+        retainedSegment();
+    }
+
+    retainedEntries()->where('sequence', '<=', 11)->delete();
+
+    expect(retained()->isValid())->toBeFalse();
+});
+
+it('fails on an entry whose payload hash does not match', function (int $sequence) {
     prunedTo7();
     $id = retainedEntries()->where('sequence', $sequence)->value('id');
     retainedEntries()->where('sequence', $sequence)->update(['payload_hash' => str_repeat('0', 64)]);
@@ -149,12 +204,17 @@ it('reads the entries that a legal hold kept in front of the gap', function () {
 
     $result = retained();
 
+    // The held entry is read, but nothing ties it to the chain.
     expect($result->isValid())->toBeTrue()
-        ->and([$result->fromSequence(), $result->toSequence()])->toBe([2, 12]);
+        ->and([$result->checked(), $result->fromSequence(), $result->toSequence()])->toBe([5, 8, 12]);
 
     retainedEntries()->where('sequence', 2)->update(['payload_hash' => str_repeat('0', 64)]);
 
     expect(retained()->isValid())->toBeFalse();
+
+    forgeEntry(2);
+
+    expect(retained()->fromSequence())->toBe(8);
 });
 
 it('verifies a pruned named stream on its own', function () {
@@ -164,6 +224,6 @@ it('verifies a pruned named stream on its own', function () {
     $result = retained('tenant:12');
 
     expect($result->isValid())->toBeTrue()
-        ->and([$result->checked(), $result->fromSequence()])->toBe([6, 7])
+        ->and([$result->checked(), $result->fromSequence()])->toBe([5, 8])
         ->and(retained()->fromSequence())->toBe(1);
 });
