@@ -128,7 +128,9 @@ it('reports a check that returns something else than results, and goes on', func
 
 it('leaves the query out when a check stops at one', function () {
     withoutCoreChecks();
-    tagDoctorCheck('a', fn () => new FakeDoctorCheck(fn () => DB::table('no_such_table')->get()));
+    // In a savepoint: on PostgreSQL a failed query aborts the test's transaction,
+    // and the migrations rolled back after the test would fail in it.
+    tagDoctorCheck('a', fn () => new FakeDoctorCheck(fn () => DB::transaction(fn () => DB::table('no_such_table')->get())));
 
     expect(app(Doctor::class)->run()['Adapter'][0]->message)
         ->toStartWith('The check stopped: QueryException: ')
