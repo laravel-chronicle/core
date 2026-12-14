@@ -10,9 +10,13 @@ breaking changes between any two versions - see upgrade notes per version.
 
 ## [Unreleased]
 
+---
+
+## [1.19.1] - 2026-12-14
+
 ### Security
 
-- A plaintext subject key (DEK) no longer ends up in exception traces. With `zend.exception_ignore_args` off, PHP's default when no php.ini sets it, an exception thrown while a DEK was a function argument kept the DEK in its trace: decrypting a tampered entry, a failed payload encryption, or a KEK provider failing to wrap. Logs got its first 15 bytes and error trackers that read frame arguments got all of it. Every DEK parameter is now `#[\SensitiveParameter]`, and `KeyEncryptionProvider` and `SubjectBoundKeyEncryptionProvider` ask implementations to do the same ([GHSA-3pv4-95w2-273g](https://github.com/laravel-chronicle/core/security/advisories/GHSA-3pv4-95w2-273g)).
+- A plaintext subject key (DEK) no longer ends up in exception traces. With `zend.exception_ignore_args` off, PHP's default when no php.ini sets it, an exception thrown while a DEK was a function argument kept the DEK in its trace: decrypting a tampered entry, a failed payload encryption, or a KEK provider failing to wrap. Logs got its first 15 bytes and error trackers that read frame arguments got all of it. Every DEK parameter is now `#[\SensitiveParameter]`, and `KeyEncryptionProvider` and `SubjectBoundKeyEncryptionProvider` ask implementations to do the same ([GHSA-3pv4-95w2-273g](https://github.com/laravel-chronicle/core/security/advisories/GHSA-3pv4-95w2-273g), #356).
 
 ---
 
