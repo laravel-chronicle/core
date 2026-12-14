@@ -70,7 +70,7 @@ final class SubjectKeyManager
         $attributes = [
             'subject_type' => $subjectType,
             'subject_id' => $subjectId,
-            'wrapped_dek' => $provider->wrap($dek),
+            'wrapped_dek' => SubjectKeyWrapping::wrap($provider, $dek, $subjectType, $subjectId),
             'kek_id' => $provider->kekId(),
             'status' => 'active',
             'created_at' => now(),
@@ -112,7 +112,12 @@ final class SubjectKeyManager
             throw EncryptionException::subjectErased($subjectType, $subjectId);
         }
 
-        return $this->kek->provider()->unwrap($wrapped);
+        return SubjectKeyWrapping::unwrap(
+            $this->kek->provider(),
+            $wrapped,
+            (string) $row->subject_type,
+            (string) $row->subject_id,
+        );
     }
 
     /**
@@ -143,7 +148,12 @@ final class SubjectKeyManager
         }
 
         return SubjectKeyState::active(
-            $this->remember($cacheKey, $this->kek->provider()->unwrap($wrapped), $wrapped),
+            $this->remember($cacheKey, SubjectKeyWrapping::unwrap(
+                $this->kek->provider(),
+                $wrapped,
+                (string) $row->subject_type,
+                (string) $row->subject_id,
+            ), $wrapped),
         );
     }
 
