@@ -15,6 +15,15 @@ breaking changes between any two versions - see upgrade notes per version.
 - A long-running process (queue worker, Horizon, Octane) no longer uses a subject's cached key after another process erased the subject: a cached key is used only while the subject's key row is still active and unchanged ([GHSA-ph5x-r847-9vc8](https://github.com/laravel-chronicle/core/security/advisories/GHSA-ph5x-r847-9vc8)). Each use of a cached key now reads the key row; the KEK unwrap stays cached.
 - `chronicle:encryption:rotate-kek` no longer writes a re-wrapped key over a subject erased during the run: it updates a row only while it is still active and holds the wrapped key it read. Rows erased or changed meanwhile are left as is and counted in the output ([GHSA-cvv2-2w2f-c7hx](https://github.com/laravel-chronicle/core/security/advisories/GHSA-cvv2-2w2f-c7hx)).
 
+### Added
+
+- Optional interface `Chronicle\Contracts\SubjectBoundKeyEncryptionProvider` with `wrapFor()` and `unwrapFor()`. A KEK provider that implements it receives each subject key row's stored `subject_type` and `subject_id`, for example to bind the wrapped key to the subject. The subject key manager, `chronicle:encryption:rotate-kek` and `chronicle:doctor` pass the subject; providers without the interface are called as before.
+
+### Changed
+
+- `chronicle:encryption:rotate-kek`: the `--old-key` option text now reads "Previous KEK: the base64 key for the local provider, the key ARN or id for KMS". The error when it is missing says the same.
+- A new subject key is refused when the database stores a different subject than the one given (for example after trimming trailing spaces). The key is not created.
+
 ---
 
 ## [1.18.0] - 2026-12-13

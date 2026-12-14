@@ -70,7 +70,7 @@ final class SubjectKeyManager
         $attributes = [
             'subject_type' => $subjectType,
             'subject_id' => $subjectId,
-            'wrapped_dek' => $provider->wrap($dek),
+            'wrapped_dek' => SubjectKeyWrapping::wrap($provider, $dek, $subjectType, $subjectId),
             'kek_id' => $provider->kekId(),
             'status' => 'active',
             'created_at' => now(),
@@ -79,7 +79,21 @@ final class SubjectKeyManager
         try {
             // In a savepoint of its own: on PostgreSQL the failed insert would
             // otherwise end the transaction of the entry.
-            (new SubjectKey)->getConnection()->transaction(fn () => SubjectKey::create($attributes));
+            (new SubjectKey)->getConnection()->transaction(function () use ($attributes): void {
+                $created = SubjectKey::create($attributes);
+
+                // The database can store another value than the one given (it
+                // trims trailing spaces, or truncates). The wrap is bound to
+                // the given value and later reads use the stored one, so
+                // refuse the key and roll the insert back.
+                $stored = SubjectKey::query()->whereKey($created->getKey())->first();
+
+                if ($stored === null
+                    || $stored->subject_type !== $attributes['subject_type']
+                    || $stored->subject_id !== $attributes['subject_id']) {
+                    throw EncryptionException::subjectStoredDifferently();
+                }
+            });
         } catch (UniqueConstraintViolationException $e) {
             // Another writer created the subject's key since the look-up above.
             // There is one key per subject, so use theirs. The locking read sees
@@ -112,7 +126,12 @@ final class SubjectKeyManager
             throw EncryptionException::subjectErased($subjectType, $subjectId);
         }
 
-        return $this->kek->provider()->unwrap($wrapped);
+        return SubjectKeyWrapping::unwrap(
+            $this->kek->provider(),
+            $wrapped,
+            (string) $row->subject_type,
+            (string) $row->subject_id,
+        );
     }
 
     /**
@@ -143,7 +162,12 @@ final class SubjectKeyManager
         }
 
         return SubjectKeyState::active(
-            $this->remember($cacheKey, $this->kek->provider()->unwrap($wrapped), $wrapped),
+            $this->remember($cacheKey, SubjectKeyWrapping::unwrap(
+                $this->kek->provider(),
+                $wrapped,
+                (string) $row->subject_type,
+                (string) $row->subject_id,
+            ), $wrapped),
         );
     }
 
