@@ -257,7 +257,7 @@ final class SubjectKeyManager
      * it later could never be decrypted. Outside a transaction it is cached
      * straight away. A subject destroyed before the commit is not cached.
      */
-    protected function remember(string $cacheKey, string $dek, string $wrapped): string
+    protected function remember(string $cacheKey, #[\SensitiveParameter] string $dek, string $wrapped): string
     {
         $generation = $this->generations[$cacheKey] ?? 0;
 

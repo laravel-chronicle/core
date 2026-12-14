@@ -11,8 +11,14 @@ namespace Chronicle\Contracts;
  */
 interface KeyEncryptionProvider
 {
-    /** Encrypt a raw DEK under the KEK. Returns an opaque, storable string. */
-    public function wrap(string $dek): string;
+    /**
+     * Encrypt a raw DEK under the KEK. Returns an opaque, storable string.
+     *
+     * Mark `$dek` `#[\SensitiveParameter]` in the implementation too: PHP does
+     * not carry the attribute over from the interface, and without it an
+     * exception thrown while wrapping keeps the plaintext DEK in its trace.
+     */
+    public function wrap(#[\SensitiveParameter] string $dek): string;
 
     /** Decrypt a wrapped DEK produced by wrap(). Throws on tamper/wrong KEK. */
     public function unwrap(string $wrapped): string;

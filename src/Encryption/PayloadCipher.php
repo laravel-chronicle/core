@@ -33,7 +33,7 @@ final readonly class PayloadCipher
      * @throws SodiumException
      * @throws Exception
      */
-    public function encrypt(array $plaintext, string $dek, string $aad): CipherEnvelope
+    public function encrypt(array $plaintext, #[\SensitiveParameter] string $dek, string $aad): CipherEnvelope
     {
         $this->assertDek($dek);
 
@@ -56,7 +56,7 @@ final readonly class PayloadCipher
      * @throws SodiumException
      * @throws JsonException
      */
-    public function decrypt(CipherEnvelope $envelope, string $dek, string $aad): array
+    public function decrypt(CipherEnvelope $envelope, #[\SensitiveParameter] string $dek, string $aad): array
     {
         $this->assertDek($dek);
 
@@ -106,7 +106,7 @@ final readonly class PayloadCipher
         ], JSON_THROW_ON_ERROR);
     }
 
-    protected function assertDek(string $dek): void
+    protected function assertDek(#[\SensitiveParameter] string $dek): void
     {
         if (strlen($dek) !== SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES) {
             throw EncryptionException::invalidDek();

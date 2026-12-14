@@ -15,7 +15,7 @@ use Chronicle\Contracts\SubjectBoundKeyEncryptionProvider;
  */
 final class SubjectKeyWrapping
 {
-    public static function wrap(KeyEncryptionProvider $provider, string $dek, string $subjectType, string $subjectId): string
+    public static function wrap(KeyEncryptionProvider $provider, #[\SensitiveParameter] string $dek, string $subjectType, string $subjectId): string
     {
         return $provider instanceof SubjectBoundKeyEncryptionProvider
             ? $provider->wrapFor($dek, $subjectType, $subjectId)
