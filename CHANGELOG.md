@@ -13,6 +13,7 @@ breaking changes between any two versions - see upgrade notes per version.
 ### Security
 
 - A long-running process (queue worker, Horizon, Octane) no longer uses a subject's cached key after another process erased the subject: a cached key is used only while the subject's key row is still active and unchanged ([GHSA-ph5x-r847-9vc8](https://github.com/laravel-chronicle/core/security/advisories/GHSA-ph5x-r847-9vc8)). Each use of a cached key now reads the key row; the KEK unwrap stays cached.
+- `chronicle:encryption:rotate-kek` no longer writes a re-wrapped key over a subject erased during the run: it updates a row only while it is still active and holds the wrapped key it read. Rows erased or changed meanwhile are left as is and counted in the output ([GHSA-cvv2-2w2f-c7hx](https://github.com/laravel-chronicle/core/security/advisories/GHSA-cvv2-2w2f-c7hx)).
 
 ---
 

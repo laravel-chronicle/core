@@ -56,12 +56,13 @@ final class RotateKekCommand extends Command
         $chunk = (int) $this->option('chunk');
         $rotated = 0;
         $skipped = 0;
+        $changed = 0;
 
         SubjectKey::query()
             ->where('status', 'active')
             ->whereNotNull('wrapped_dek')
             ->orderBy('id')
-            ->chunkById($chunk, function ($keys) use ($oldProvider, $newProvider, $newKekId, &$rotated, &$skipped) {
+            ->chunkById($chunk, function ($keys) use ($oldProvider, $newProvider, $newKekId, &$rotated, &$skipped, &$changed) {
                 foreach ($keys as $key) {
                     // Idempotent: rows already on the new KEK are skipped.
                     if ($key->kek_id === $newKekId) {
@@ -74,16 +75,26 @@ final class RotateKekCommand extends Command
                     $wrapped = $key->wrapped_dek;
                     $dek = $oldProvider->unwrap($wrapped);
 
-                    $key->wrapped_dek = $newProvider->wrap($dek);
-                    $key->kek_id = $newKekId;
-                    $key->save();
-
+                    $rewrapped = $newProvider->wrap($dek);
                     sodium_memzero($dek);
-                    $rotated++;
+
+                    // Write only if the row is still the one that was read. A
+                    // subject erased (or a row re-wrapped) meanwhile is left as is.
+                    $updated = SubjectKey::query()
+                        ->whereKey($key->getKey())
+                        ->where('status', 'active')
+                        ->where('wrapped_dek', $wrapped)
+                        ->update(['wrapped_dek' => $rewrapped, 'kek_id' => $newKekId]);
+
+                    if ($updated === 1) {
+                        $rotated++;
+                    } else {
+                        $changed++;
+                    }
                 }
             });
 
-        $this->info("KEK rotation complete: $rotated re-wrapped, $skipped already current. Entries untouched.");
+        $this->info("KEK rotation complete: $rotated re-wrapped, $skipped already current, $changed erased or changed during the run and left as is. Entries untouched.");
 
         return self::SUCCESS;
     }
