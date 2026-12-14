@@ -48,7 +48,7 @@ final class LocalKeyEncryptionProvider implements KeyEncryptionProvider
      * @throws SodiumException
      * @throws Exception
      */
-    public function wrap(string $dek): string
+    public function wrap(#[\SensitiveParameter] string $dek): string
     {
         $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
         $cipher = sodium_crypto_secretbox($dek, $nonce, $this->kek);

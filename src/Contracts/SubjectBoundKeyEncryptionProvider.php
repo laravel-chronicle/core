@@ -14,8 +14,11 @@ namespace Chronicle\Contracts;
  */
 interface SubjectBoundKeyEncryptionProvider extends KeyEncryptionProvider
 {
-    /** Encrypt a raw DEK under the KEK, bound to the subject. */
-    public function wrapFor(string $dek, string $subjectType, string $subjectId): string;
+    /**
+     * Encrypt a raw DEK under the KEK, bound to the subject. Mark `$dek`
+     * `#[\SensitiveParameter]` in the implementation, as for wrap().
+     */
+    public function wrapFor(#[\SensitiveParameter] string $dek, string $subjectType, string $subjectId): string;
 
     /** Decrypt a wrapped DEK, bound to the subject. Throws on tamper/wrong KEK/wrong subject. */
     public function unwrapFor(string $wrapped, string $subjectType, string $subjectId): string;
