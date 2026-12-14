@@ -7,6 +7,7 @@ use Chronicle\Encryption\SubjectKey;
 use Chronicle\Encryption\SubjectKeyManager;
 use Chronicle\Tests\Fakes\DeniedKeyEncryption;
 use Chronicle\Tests\Fakes\ForgetfulKeyEncryption;
+use Chronicle\Tests\Fakes\RecordingSubjectBoundProvider;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
 
@@ -150,4 +151,27 @@ it('prints no key material', function () {
 
     expect(Artisan::call('chronicle:doctor'))->toBe(1)
         ->and(Artisan::output())->not->toContain($old)->not->toContain($new)->not->toContain($wrapped);
+});
+
+it('opens stored subject keys with their subject', function () {
+    RecordingSubjectBoundProvider::reset();
+    config(['chronicle.encryption.kek.provider' => RecordingSubjectBoundProvider::class]);
+    storeSubjectKey('a');
+    RecordingSubjectBoundProvider::reset();
+
+    expect(doctorResults('Encryption'))->toBe(['ok: The key works, and opens the stored subject keys'])
+        ->and(RecordingSubjectBoundProvider::$calls)->toBe([
+            ['wrapFor', 'chronicle:doctor', 'round-trip'],
+            ['unwrapFor', 'chronicle:doctor', 'round-trip'],
+            ['unwrapFor', 'stdClass', 'a'],
+        ]);
+});
+
+it('fails a stored subject key whose subject was edited', function () {
+    config(['chronicle.encryption.kek.provider' => RecordingSubjectBoundProvider::class]);
+    storeSubjectKey('a');
+    SubjectKey::query()->update(['subject_id' => 'b']);
+
+    expect(doctorResults('Encryption'))->toHaveCount(1)
+        ->and(doctorResults('Encryption')[0])->toStartWith("failure: The key can't open a stored subject key (key ID local): ");
 });

@@ -10,6 +10,7 @@ use Chronicle\Doctor\DoctorResult;
 use Chronicle\Doctor\LedgerSchema;
 use Chronicle\Encryption\KeyEncryptionManager;
 use Chronicle\Encryption\SubjectKey;
+use Chronicle\Encryption\SubjectKeyWrapping;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Config;
 use Throwable;
@@ -77,8 +78,8 @@ final readonly class EncryptionCheck implements DoctorCheck
 
         foreach ($keyIds as $keyId) {
             try {
-                foreach ($this->wrappedKeysToTry($keyId) as $wrapped) {
-                    $provider->unwrap($wrapped);
+                foreach ($this->keysToTry($keyId) as $key) {
+                    SubjectKeyWrapping::unwrap($provider, (string) $key->wrapped_dek, $key->subject_type, $key->subject_id);
                 }
             } catch (Throwable $e) {
                 $results[] = DoctorResult::failure(
@@ -100,7 +101,9 @@ final readonly class EncryptionCheck implements DoctorCheck
         $key = random_bytes(SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES);
 
         try {
-            return hash_equals($key, $provider->unwrap($provider->wrap($key)))
+            $wrapped = SubjectKeyWrapping::wrap($provider, $key, 'chronicle:doctor', 'round-trip');
+
+            return hash_equals($key, SubjectKeyWrapping::unwrap($provider, $wrapped, 'chronicle:doctor', 'round-trip'))
                 ? null
                 : 'what it decrypted is not what it encrypted';
         } catch (Throwable $e) {
@@ -123,21 +126,22 @@ final readonly class EncryptionCheck implements DoctorCheck
      * ID, the subject keys stored since then need the new key and the others
      * the old one.
      *
-     * @return list<string>
+     * @return list<SubjectKey>
      */
-    protected function wrappedKeysToTry(string $keyId): array
+    protected function keysToTry(string $keyId): array
     {
-        $keys = array_map(
-            fn (string $direction): string => (string) $this->activeKeys()
+        $keys = [];
+
+        foreach (['asc', 'desc'] as $direction) {
+            $key = $this->activeKeys()
                 ->where('kek_id', $keyId)
                 ->orderBy('created_at', $direction)
                 ->orderBy('id', $direction)
-                ->firstOrFail()
-                ->wrapped_dek,
-            ['asc', 'desc'],
-        );
+                ->firstOrFail();
+            $keys[$key->id] = $key;
+        }
 
-        return array_values(array_unique($keys));
+        return array_values($keys);
     }
 
     /**
