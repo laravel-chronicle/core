@@ -6,6 +6,7 @@ use Chronicle\Encryption\KeyEncryptionManager;
 use Chronicle\Encryption\LocalKeyEncryptionProvider;
 use Chronicle\Encryption\SubjectKey;
 use Chronicle\Encryption\SubjectKeyManager;
+use Chronicle\Exceptions\EncryptionException;
 use Chronicle\Tests\Fakes\RecordingSubjectBoundProvider;
 use Illuminate\Database\Eloquent\Relations\Relation;
 
@@ -78,4 +79,19 @@ it('unwraps a legacy value written before the provider was subject bound', funct
     ]);
 
     expect(freshManager()->getOrCreate('App\\Models\\User', '1'))->toBe($dek);
+});
+
+it('refuses a new key when the database stores another subject than the one given', function () {
+    $driver = SubjectKey::query()->getConnection()->getDriverName();
+
+    if (! in_array($driver, ['pgsql', 'mysql', 'mariadb'], true)) {
+        $this->markTestSkipped('Needs a database that trims trailing spaces on insert (PostgreSQL, MySQL); SQLite stores the value as given.');
+    }
+
+    $subjectId = str_repeat('a', 255).'  ';
+
+    expect(fn () => freshManager()->getOrCreate('App\\Models\\User', $subjectId))
+        ->toThrow(EncryptionException::class, 'differs from the one given');
+
+    expect(SubjectKey::query()->where('subject_type', 'App\\Models\\User')->count())->toBe(0);
 });

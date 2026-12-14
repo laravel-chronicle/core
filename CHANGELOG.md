@@ -18,7 +18,11 @@ breaking changes between any two versions - see upgrade notes per version.
 ### Added
 
 - Optional interface `Chronicle\Contracts\SubjectBoundKeyEncryptionProvider` with `wrapFor()` and `unwrapFor()`. A KEK provider that implements it receives each subject key row's stored `subject_type` and `subject_id`, for example to bind the wrapped key to the subject. The subject key manager, `chronicle:encryption:rotate-kek` and `chronicle:doctor` pass the subject; providers without the interface are called as before.
-- `chronicle:encryption:rotate-kek`: the `--old-key` option text now reads "Previous KEK: the base64 key for the local provider, the key ARN or id for KMS".
+
+### Changed
+
+- `chronicle:encryption:rotate-kek`: the `--old-key` option text now reads "Previous KEK: the base64 key for the local provider, the key ARN or id for KMS". The error when it is missing says the same.
+- A new subject key is refused when the database stores a different subject than the one given (for example after trimming trailing spaces). The key is not created.
 
 ---
 

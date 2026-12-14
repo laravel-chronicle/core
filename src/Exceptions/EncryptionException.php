@@ -32,6 +32,11 @@ final class EncryptionException extends ChronicleException
         return new self('Failed to unwrap a subject DEK: the wrapped key is malformed or was wrapped under a different KEK.');
     }
 
+    public static function subjectStoredDifferently(): self
+    {
+        return new self('The stored subject differs from the one given. The key was not created.');
+    }
+
     public static function subjectErased(string $subjectType, string $subjectId): self
     {
         return new self("Subject [$subjectType:$subjectId] has been erased; its encryption key cannot be recreated.");
