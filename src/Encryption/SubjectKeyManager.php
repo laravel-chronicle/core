@@ -50,9 +50,10 @@ final class SubjectKeyManager
     public function getOrCreate(string $subjectType, string $subjectId): string
     {
         $cacheKey = $this->cacheKey($subjectType, $subjectId);
+        $cached = $this->cached($cacheKey, $subjectType, $subjectId);
 
-        if (isset($this->cache[$cacheKey])) {
-            return $this->cache[$cacheKey];
+        if ($cached !== null) {
+            return $cached;
         }
 
         $row = $this->find($subjectType, $subjectId);
@@ -121,9 +122,10 @@ final class SubjectKeyManager
     public function stateFor(string $subjectType, string $subjectId): SubjectKeyState
     {
         $cacheKey = $this->cacheKey($subjectType, $subjectId);
+        $cached = $this->cached($cacheKey, $subjectType, $subjectId);
 
-        if (isset($this->cache[$cacheKey])) {
-            return SubjectKeyState::active($this->cache[$cacheKey]);
+        if ($cached !== null) {
+            return SubjectKeyState::active($cached);
         }
 
         $row = $this->find($subjectType, $subjectId);
@@ -152,10 +154,7 @@ final class SubjectKeyManager
     public function destroy(string $subjectType, string $subjectId): void
     {
         foreach (MorphTypes::variants($subjectType) as $type) {
-            $cacheKey = $this->cacheKey($type, $subjectId);
-
-            unset($this->cache[$cacheKey]);
-            $this->generations[$cacheKey] = ($this->generations[$cacheKey] ?? 0) + 1;
+            $this->forget($this->cacheKey($type, $subjectId));
         }
 
         $rows = $this->rows($subjectType, $subjectId);
@@ -184,6 +183,40 @@ final class SubjectKeyManager
             $row->erased_at = now();
             $row->save();
         }
+    }
+
+    /**
+     * The cached DEK, if the subject's key row is still active.
+     *
+     * Another process may have erased the subject (or the row may be gone)
+     * since the DEK was cached, so a cache hit still reads the row. It only
+     * saves the unwrap. A row that is no longer active drops the cached DEK.
+     */
+    protected function cached(string $cacheKey, string $subjectType, string $subjectId): ?string
+    {
+        if (! isset($this->cache[$cacheKey])) {
+            return null;
+        }
+
+        $row = $this->find($subjectType, $subjectId);
+
+        if ($row !== null && ! $row->isErased() && $row->wrapped_dek !== null) {
+            return $this->cache[$cacheKey];
+        }
+
+        $this->forget($cacheKey);
+
+        return null;
+    }
+
+    /**
+     * Drop a cached DEK, and keep a pending after-commit remember() from
+     * caching it again.
+     */
+    protected function forget(string $cacheKey): void
+    {
+        unset($this->cache[$cacheKey]);
+        $this->generations[$cacheKey] = ($this->generations[$cacheKey] ?? 0) + 1;
     }
 
     /**
