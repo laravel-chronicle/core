@@ -28,7 +28,7 @@ final class RotateKekCommand extends Command
         $oldKey = $this->option('old-key');
 
         if ($oldKey === null || $oldKey === '') {
-            $this->error('--old-key is required (the previous base64 KEK).');
+            $this->error('--old-key is required (the previous KEK: the base64 key for the local provider, the key ARN or id for KMS).');
 
             return self::FAILURE;
         }
