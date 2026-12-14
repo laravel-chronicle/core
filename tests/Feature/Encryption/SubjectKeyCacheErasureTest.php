@@ -136,3 +136,15 @@ it('checks the row but does not unwrap again on cache hits', function () {
     expect(CountingKeyEncryptionProvider::$unwraps)->toBe(0)
         ->and($queries)->toBe(10);
 });
+
+it('does not use a cached key whose row was replaced by another process', function () {
+    $worker = new SubjectKeyManager(app(KeyEncryptionManager::class));
+    $old = $worker->getOrCreate('App\\Models\\User', '1');
+
+    DB::table('chronicle_subject_keys')->delete();
+    $new = otherProcess()->getOrCreate('App\\Models\\User', '1');
+
+    expect($new)->not->toBe($old)
+        ->and($worker->getOrCreate('App\\Models\\User', '1'))->toBe($new)
+        ->and($worker->stateFor('App\\Models\\User', '1')->dek)->toBe($new);
+});

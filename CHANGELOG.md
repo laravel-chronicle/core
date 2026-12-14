@@ -12,7 +12,7 @@ breaking changes between any two versions - see upgrade notes per version.
 
 ### Security
 
-- A long-running process (queue worker, Horizon, Octane) no longer uses a subject's cached key after another process erased the subject: a cached key is used only while the subject's key row is still active ([GHSA-ph5x-r847-9vc8](https://github.com/laravel-chronicle/core/security/advisories/GHSA-ph5x-r847-9vc8)). Each use of a cached key now reads the key row; the KEK unwrap stays cached.
+- A long-running process (queue worker, Horizon, Octane) no longer uses a subject's cached key after another process erased the subject: a cached key is used only while the subject's key row is still active and unchanged ([GHSA-ph5x-r847-9vc8](https://github.com/laravel-chronicle/core/security/advisories/GHSA-ph5x-r847-9vc8)). Each use of a cached key now reads the key row; the KEK unwrap stays cached.
 
 ---
 

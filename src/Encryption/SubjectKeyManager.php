@@ -21,9 +21,11 @@ use Illuminate\Database\UniqueConstraintViolationException;
 final class SubjectKeyManager
 {
     /**
-     * Process-local plaintext DEK cache, keyed by subject reference.
+     * Process-local plaintext DEK cache, keyed by subject reference. Each DEK
+     * is kept with the wrapped DEK it came from, so a replaced key row is
+     * noticed.
      *
-     * @var array<string, string>
+     * @var array<string, array{dek: string, wrapped: string}>
      */
     protected array $cache = [];
 
@@ -59,7 +61,7 @@ final class SubjectKeyManager
         $row = $this->find($subjectType, $subjectId);
 
         if ($row !== null) {
-            return $this->remember($cacheKey, $this->unwrapRow($row, $subjectType, $subjectId));
+            return $this->remember($cacheKey, $this->unwrapRow($row, $subjectType, $subjectId), (string) $row->wrapped_dek);
         }
 
         $provider = $this->kek->provider();
@@ -88,10 +90,10 @@ final class SubjectKeyManager
                 throw $e;
             }
 
-            return $this->remember($cacheKey, $this->unwrapRow($row, $subjectType, $subjectId));
+            return $this->remember($cacheKey, $this->unwrapRow($row, $subjectType, $subjectId), (string) $row->wrapped_dek);
         }
 
-        return $this->remember($cacheKey, $dek);
+        return $this->remember($cacheKey, $dek, $attributes['wrapped_dek']);
     }
 
     /**
@@ -141,7 +143,7 @@ final class SubjectKeyManager
         }
 
         return SubjectKeyState::active(
-            $this->remember($cacheKey, $this->kek->provider()->unwrap($wrapped)),
+            $this->remember($cacheKey, $this->kek->provider()->unwrap($wrapped), $wrapped),
         );
     }
 
@@ -186,11 +188,12 @@ final class SubjectKeyManager
     }
 
     /**
-     * The cached DEK, if the subject's key row is still active.
+     * The cached DEK, if the subject's key row is still active and still holds
+     * the wrapped DEK it was unwrapped from.
      *
-     * Another process may have erased the subject (or the row may be gone)
-     * since the DEK was cached, so a cache hit still reads the row. It only
-     * saves the unwrap. A row that is no longer active drops the cached DEK.
+     * Another process may have erased the subject, or the row may be gone or
+     * replaced, since the DEK was cached, so a cache hit still reads the row.
+     * It only saves the unwrap. Any other row drops the cached DEK.
      */
     protected function cached(string $cacheKey, string $subjectType, string $subjectId): ?string
     {
@@ -200,8 +203,11 @@ final class SubjectKeyManager
 
         $row = $this->find($subjectType, $subjectId);
 
-        if ($row !== null && ! $row->isErased() && $row->wrapped_dek !== null) {
-            return $this->cache[$cacheKey];
+        $cached = $this->cache[$cacheKey];
+        $wrapped = $row?->wrapped_dek;
+
+        if ($row !== null && ! $row->isErased() && $wrapped !== null && hash_equals($cached['wrapped'], $wrapped)) {
+            return $cached['dek'];
         }
 
         $this->forget($cacheKey);
@@ -227,13 +233,13 @@ final class SubjectKeyManager
      * it later could never be decrypted. Outside a transaction it is cached
      * straight away. A subject destroyed before the commit is not cached.
      */
-    protected function remember(string $cacheKey, string $dek): string
+    protected function remember(string $cacheKey, string $dek, string $wrapped): string
     {
         $generation = $this->generations[$cacheKey] ?? 0;
 
-        (new SubjectKey)->getConnection()->afterCommit(function () use ($cacheKey, $dek, $generation) {
+        (new SubjectKey)->getConnection()->afterCommit(function () use ($cacheKey, $dek, $wrapped, $generation) {
             if (($this->generations[$cacheKey] ?? 0) === $generation) {
-                $this->cache[$cacheKey] = $dek;
+                $this->cache[$cacheKey] = ['dek' => $dek, 'wrapped' => $wrapped];
             }
         });
 
