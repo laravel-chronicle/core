@@ -7,6 +7,7 @@ use Chronicle\Encryption\SubjectKeyManager;
 use Chronicle\Entry\Entry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Tests\Fakes\HookedKeyEncryption;
+use Chronicle\Tests\Fakes\RecordingSubjectBoundProvider;
 use Chronicle\Verification\IntegrityVerifier;
 
 it('re-wraps DEKs under a new KEK while keeping decryptability and verification', function () {
@@ -97,4 +98,68 @@ it('leaves a subject erased during the run erased, with no wrapped DEK', functio
         ->and($row->status)->toBe('erased')
         ->and($row->wrapped_dek)->toBeNull()
         ->and($row->kek_id)->toBe('k1');
+});
+
+it('unwraps and wraps each row with its own subject', function () {
+    $this->useEloquentDriver();
+    RecordingSubjectBoundProvider::reset();
+
+    $oldKey = base64_encode(random_bytes(32));
+    $newKey = base64_encode(random_bytes(32));
+    config(['chronicle.encryption.kek' => [
+        'provider' => RecordingSubjectBoundProvider::class,
+        'key' => $oldKey,
+        'id' => 'k1',
+    ]]);
+
+    $old = new RecordingSubjectBoundProvider(['key' => $oldKey, 'id' => 'k1']);
+    $legacyDek = random_bytes(32);
+    $boundDek = random_bytes(32);
+
+    $row = fn (string $id, ?string $wrapped, string $status) => SubjectKey::query()->create([
+        'subject_type' => 'App\\Models\\User',
+        'subject_id' => $id,
+        'wrapped_dek' => $wrapped,
+        'kek_id' => 'k1',
+        'status' => $status,
+        'created_at' => now(),
+    ]);
+    $row('1', $old->wrap($legacyDek), 'active');
+    $row('2', $old->wrapFor($boundDek, 'App\\Models\\User', '2'), 'active');
+    $row('3', null, 'erased');
+
+    config(['chronicle.encryption.kek' => [
+        'provider' => RecordingSubjectBoundProvider::class,
+        'key' => $newKey,
+        'id' => 'k2',
+    ]]);
+    RecordingSubjectBoundProvider::reset();
+
+    $this->artisan('chronicle:encryption:rotate-kek', ['--old-key' => $oldKey, '--old-kek-id' => 'k1'])
+        ->assertExitCode(0);
+
+    $new = new RecordingSubjectBoundProvider(['key' => $newKey, 'id' => 'k2']);
+    $one = SubjectKey::query()->where('subject_id', '1')->firstOrFail();
+    $two = SubjectKey::query()->where('subject_id', '2')->firstOrFail();
+    $three = SubjectKey::query()->where('subject_id', '3')->firstOrFail();
+
+    expect($one->kek_id)->toBe('k2')
+        ->and($one->wrapped_dek)->toStartWith('bound:')
+        ->and($new->unwrapFor((string) $one->wrapped_dek, 'App\\Models\\User', '1'))->toBe($legacyDek)
+        ->and($two->kek_id)->toBe('k2')
+        ->and($two->wrapped_dek)->toStartWith('bound:')
+        ->and($new->unwrapFor((string) $two->wrapped_dek, 'App\\Models\\User', '2'))->toBe($boundDek)
+        ->and($three->kek_id)->toBe('k1')
+        ->and($three->wrapped_dek)->toBeNull();
+
+    $calls = array_values(array_filter(
+        RecordingSubjectBoundProvider::$calls,
+        fn (array $c) => in_array($c[0], ['unwrapFor', 'wrapFor'], true) && $c[2] !== '',
+    ));
+    expect(array_slice($calls, 0, 4))->toBe([
+        ['unwrapFor', 'App\\Models\\User', '1'],
+        ['wrapFor', 'App\\Models\\User', '1'],
+        ['unwrapFor', 'App\\Models\\User', '2'],
+        ['wrapFor', 'App\\Models\\User', '2'],
+    ]);
 });

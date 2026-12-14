@@ -6,6 +6,7 @@ namespace Chronicle\Console\Commands;
 
 use Chronicle\Encryption\KeyEncryptionManager;
 use Chronicle\Encryption\SubjectKey;
+use Chronicle\Encryption\SubjectKeyWrapping;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Config;
 
@@ -15,7 +16,7 @@ use Illuminate\Support\Facades\Config;
 final class RotateKekCommand extends Command
 {
     protected $signature = 'chronicle:encryption:rotate-kek
-        {--old-key= : Previous base64 KEK that wrapped existing DEKs}
+        {--old-key= : Previous KEK: the base64 key for the local provider, the key ARN or id for KMS}
         {--old-kek-id=local : kek_id the previous KEK was recorded under}
         {--chunk=500 : Rows per chunk}';
 
@@ -73,9 +74,9 @@ final class RotateKekCommand extends Command
 
                     /** @var string $wrapped */
                     $wrapped = $key->wrapped_dek;
-                    $dek = $oldProvider->unwrap($wrapped);
+                    $dek = SubjectKeyWrapping::unwrap($oldProvider, $wrapped, $key->subject_type, $key->subject_id);
 
-                    $rewrapped = $newProvider->wrap($dek);
+                    $rewrapped = SubjectKeyWrapping::wrap($newProvider, $dek, $key->subject_type, $key->subject_id);
                     sodium_memzero($dek);
 
                     // Write only if the row is still the one that was read. A
