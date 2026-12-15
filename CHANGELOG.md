@@ -10,6 +10,10 @@ breaking changes between any two versions - see upgrade notes per version.
 
 ## [Unreleased]
 
+### Security
+
+- An RFC 3161 anchor no longer passes with a token issued at any time. `verify()` checked the TSA's signature and the digest, not when the token was issued, and a TSA timestamps whatever it is sent. Someone who rewrote the ledger and re-signed it with a valid signing key requested new tokens for the new digests, and `chronicle:verify --anchors` passed. The token's time (genTime) must now be between 5 minutes before the checkpoint's `created_at` and `max_delay_days` after it, a new provider setting, default 7. A token issued later, for example by `chronicle:anchor:retry` after a long outage, no longer verifies ([GHSA-hgxr-g4mm-6q99](https://github.com/laravel-chronicle/core/security/advisories/GHSA-hgxr-g4mm-6q99)).
+
 ---
 
 ## [1.19.1] - 2026-12-14

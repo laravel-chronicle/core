@@ -6,6 +6,8 @@ namespace Chronicle\Anchoring;
 
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Contracts\AnchorProvider;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -20,6 +22,19 @@ use Symfony\Component\Process\Process;
  * messageImprint equals the checkpoint digest in one step. No cloud SDK, no
  * network on verify.
  *
+ * verify() also reads the token's genTime, which the TSA signs, and fails
+ * unless it is between 5 minutes before the checkpoint's created_at and
+ * max_delay_days (default 7) after it. A TSA timestamps whatever it is sent,
+ * so without it a rewrite re-signed later gets a fresh token that passes
+ * (GHSA-hgxr-g4mm-6q99).
+ *
+ * Config keys (in chronicle.anchoring.providers.<name>):
+ *    tsa_url         - the TSA to POST requests to (required)
+ *    tsa_certificate - path to the TSA's CA certificate, PEM (required)
+ *    max_delay_days  - how many days after its checkpoint a token may be
+ *                      issued and still verify: a whole number above 0, an
+ *                      int or a string of digits (optional, default 7)
+ *
  * Why `openssl ts -verify` and not `openssl_cms_verify`: a TSA signing cert
  * carries `extendedKeyUsage = timeStamping`, which `openssl_cms_verify`'s default
  * S/MIME signing-purpose check rejects; the only override (OPENSSL_CMS_NOVERIFY)
@@ -30,9 +45,17 @@ final class Rfc3161TimestampAnchor implements AnchorProvider
 {
     protected const SHA256_OID = '2.16.840.1.101.3.4.2.1';
 
+    /** How many days after its checkpoint a token may be issued, by default. */
+    public const DEFAULT_MAX_DELAY_DAYS = 7;
+
+    /** How much earlier than its checkpoint a token may be dated: clocks differ. */
+    protected const CLOCK_SKEW_SECONDS = 300;
+
     protected string $tsaUrl;
 
     protected string $tsaCertificatePath;
+
+    protected int $maxDelayDays;
 
     /**
      * @param  array<string, mixed>  $config
@@ -48,6 +71,23 @@ final class Rfc3161TimestampAnchor implements AnchorProvider
 
         $this->tsaUrl = $url;
         $this->tsaCertificatePath = $cert;
+
+        $delay = $config['max_delay_days'] ?? null;
+
+        if (is_string($delay) && ctype_digit($delay)) {
+            $delay = (int) $delay;
+        }
+
+        $this->maxDelayDays = is_int($delay) && $delay > 0 ? $delay : self::DEFAULT_MAX_DELAY_DAYS;
+    }
+
+    /**
+     * How many days after its checkpoint a token may be issued and still
+     * verify, after the default.
+     */
+    public function maxDelayDays(): int
+    {
+        return $this->maxDelayDays;
     }
 
     public function name(): string
@@ -103,7 +143,55 @@ final class Rfc3161TimestampAnchor implements AnchorProvider
             return false;
         }
 
-        return $this->verifyTimestampToken($token, $digest, $caPem);
+        if (! $this->verifyTimestampToken($token, $digest, $caPem)) {
+            return false;
+        }
+
+        // The time is part of what the TSA signed, so read it only now.
+        $issued = $this->timestampTime($token);
+        $created = $checkpoint->created_at->getTimestamp();
+
+        return $issued !== null
+            && $issued >= $created - self::CLOCK_SKEW_SECONDS
+            && $issued <= $created + $this->maxDelayDays * 86_400;
+    }
+
+    /**
+     * When the TSA issued the token (its genTime), as a Unix time, or null
+     * when it can't be read. Read the time only of a token that verified.
+     *
+     * @param  string  $token  raw TimeStampResp bytes
+     */
+    public function timestampTime(string $token): ?int
+    {
+        $tokenFile = $this->tempFile($token);
+
+        try {
+            $process = new Process(['openssl', 'ts', '-reply', '-in', $tokenFile, '-text']);
+            $process->run();
+
+            return $process->isSuccessful() ? self::parseTimeStamp($process->getOutput()) : null;
+        } finally {
+            @unlink($tokenFile);
+        }
+    }
+
+    /**
+     * The "Time stamp:" line of `openssl ts -reply -text`, such as
+     * "Dec 15 09:29:50.294 2026 GMT", as a Unix time. Fractions of a second
+     * are dropped. Null without such a line in GMT.
+     *
+     * @internal
+     */
+    public static function parseTimeStamp(string $text): ?int
+    {
+        if (preg_match('/^Time stamp: (\w{3}) +(\d{1,2}) (\d{2}:\d{2}:\d{2})(?:\.\d+)? (\d{4}) GMT$/m', $text, $m) !== 1) {
+            return null;
+        }
+
+        $time = DateTimeImmutable::createFromFormat('!M j H:i:s Y', "$m[1] $m[2] $m[3] $m[4]", new DateTimeZone('UTC'));
+
+        return $time === false ? null : $time->getTimestamp();
     }
 
     /**
