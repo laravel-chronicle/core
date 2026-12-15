@@ -32,6 +32,7 @@ function genTimeTsa(): string
 
     $dir = sys_get_temp_dir().'/chronicle-test-tsa-'.getmypid();
     @mkdir($dir);
+    register_shutdown_function(fn () => (new Process(['rm', '-rf', $dir]))->run());
 
     $run = function (array $command) use ($dir): void {
         $process = new Process($command, $dir);
