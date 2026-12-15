@@ -12,7 +12,7 @@ breaking changes between any two versions - see upgrade notes per version.
 
 ### Changed
 
-- `IntegrityVerifier::verifyRetained()` fails with the new `nothing_bound` code, at the oldest entry left, on a stream pruned down to its checkpoint head, where nothing the chain binds is left yet. It failed as `chain_hash_mismatch` there, which reads like tampering. It is still a failure, and it holds until the next entry is recorded (#341).
+- `IntegrityVerifier::verifyRetained()` fails with the new `nothing_bound` code on a stream pruned down to its checkpoint head, where nothing the chain binds is left yet. The failure is at the first entry after the gap. It failed as `chain_hash_mismatch` there. It is still a failure, as nothing was verified, and it holds until the next entry is recorded (#341).
 
 ---
 
