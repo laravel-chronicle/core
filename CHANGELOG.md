@@ -12,7 +12,15 @@ breaking changes between any two versions - see upgrade notes per version.
 
 ### Security
 
+- `chronicle:verify --anchors` skipped a provider whose anchor row was set to `failed` or `pending`, or deleted, and passed a checkpoint on the other providers' rows. Someone who rewrote the ledger with a valid signing key dropped the anchor that would catch the rewrite this way. A provider that keeps its own record outside the database, such as S3 Object Lock in `laravel-chronicle/anchor-s3` 1.2.0, is now checked from that record by checkpoint id, and its rows are not looked at. Providers whose proof is stored in the database, such as RFC 3161, keep the row checks ([GHSA-r6xh-rq3p-q94f](https://github.com/laravel-chronicle/core/security/advisories/GHSA-r6xh-rq3p-q94f)).
+- `chronicle:verify --anchors` also lists the record of each such provider, and fails with `anchor_without_checkpoint` on an anchor whose checkpoint is gone. Deleting the newest checkpoints, or deleting checkpoints and making them again under new ids, is now detected with S3 Object Lock anchoring. A checkpoint known to be gone, such as after a database restore, can be listed in the provider's `missing_checkpoints` config ([GHSA-r247-2phq-4cgj](https://github.com/laravel-chronicle/core/security/advisories/GHSA-r247-2phq-4cgj), for S3 Object Lock anchoring).
+
 - An RFC 3161 anchor no longer passes with a token issued at any time. `verify()` checked the TSA's signature and the digest, not when the token was issued, and a TSA timestamps whatever it is sent. Someone who rewrote the ledger and re-signed it with a valid signing key requested new tokens for the new digests, and `chronicle:verify --anchors` passed. The token's time (genTime) must now be between 15 minutes before the checkpoint's `created_at` and `max_delay_days` after it, a new provider setting, default 7. `anchor()` refuses a checkpoint older than `max_delay_days`, whose token would never verify: after an outage longer than that, raise `max_delay_days` before `chronicle:anchor:retry`. A rewrite that also moves `created_at` to the time of the rewrite still gets tokens that pass ([GHSA-hgxr-g4mm-6q99](https://github.com/laravel-chronicle/core/security/advisories/GHSA-hgxr-g4mm-6q99)).
+
+### Added
+
+- `Chronicle\Contracts\IndexedAnchorProvider`, for an anchor provider that keeps its own record outside the database: `verifyStored()` checks a checkpoint by its id, and `anchoredCheckpointIds()` lists the record.
+- Failure types `anchor_without_checkpoint` and `anchor_index_unreadable`. `chronicle:verify --anchors` prints the provider of a failed anchor.
 
 ---
 

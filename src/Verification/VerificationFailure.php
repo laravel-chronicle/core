@@ -30,6 +30,12 @@ enum VerificationFailure: string
     case StreamMismatch = 'stream_mismatch';
     case AnchorInvalid = 'anchor_invalid';
 
+    // A provider's own record holds an anchor of a checkpoint that is gone.
+    case AnchorWithoutCheckpoint = 'anchor_without_checkpoint';
+
+    // A provider's own record of anchors could not be listed.
+    case AnchorIndexUnreadable = 'anchor_index_unreadable';
+
     // Export-level
     case EntriesMissing = 'entries_missing';
     case ManifestMissing = 'manifest_missing';
