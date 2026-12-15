@@ -23,7 +23,7 @@ use Symfony\Component\Process\Process;
  * network on verify.
  *
  * verify() also reads the token's genTime, which the TSA signs, and fails
- * unless it is between 5 minutes before the checkpoint's created_at and
+ * unless it is between 15 minutes before the checkpoint's created_at and
  * max_delay_days (default 7) after it. A TSA timestamps whatever it is sent,
  * so without it a rewrite re-signed later gets a fresh token that passes
  * (GHSA-hgxr-g4mm-6q99).
@@ -48,8 +48,11 @@ final class Rfc3161TimestampAnchor implements AnchorProvider
     /** How many days after its checkpoint a token may be issued, by default. */
     public const DEFAULT_MAX_DELAY_DAYS = 7;
 
-    /** How much earlier than its checkpoint a token may be dated: clocks differ. */
-    protected const CLOCK_SKEW_SECONDS = 300;
+    /**
+     * How much earlier than its checkpoint a token may be dated: the app's
+     * clock can run ahead of the TSA's. 15 minutes, as S3 allows.
+     */
+    protected const CLOCK_SKEW_SECONDS = 900;
 
     protected string $tsaUrl;
 
@@ -100,6 +103,12 @@ final class Rfc3161TimestampAnchor implements AnchorProvider
      */
     public function anchor(Checkpoint $checkpoint): AnchorReceipt
     {
+        // A token taken after the window never verifies, so it would look like
+        // tampering. Refuse it: the anchor row stays failed.
+        if (now()->getTimestamp() > $checkpoint->created_at->getTimestamp() + $this->maxDelayDays * 86_400) {
+            throw new RuntimeException("Checkpoint $checkpoint->id was created more than $this->maxDelayDays days ago, so a timestamp taken now would not verify (max_delay_days). If anchoring was down longer than that, raise max_delay_days and run chronicle:anchor:retry again.");
+        }
+
         $digest = hex2bin(CheckpointDigest::for($checkpoint));
         if ($digest === false) {
             throw new RuntimeException('Invalid checkpoint digest.');

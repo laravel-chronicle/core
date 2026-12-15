@@ -7,7 +7,7 @@ declare(strict_types=1);
  *
  * A TSA timestamps whatever it is sent, so someone who rewrites the ledger
  * with a valid signing key can get a token for the new digest at any time.
- * The token's genTime, signed by the TSA, has to fall between 5 minutes
+ * The token's genTime, signed by the TSA, has to fall between 15 minutes
  * before the checkpoint's created_at and max_delay_days (default 7) after it.
  */
 
@@ -16,6 +16,7 @@ use Chronicle\Anchoring\CheckpointDigest;
 use Chronicle\Anchoring\Rfc3161TimestampAnchor;
 use Chronicle\Checkpoints\Checkpoint;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
 use Symfony\Component\Process\Process;
 
 /**
@@ -139,8 +140,8 @@ it('checks the token time against the checkpoint', function (int $createdSeconds
 })->with([
     'created 6 days before' => [6 * 86_400, true],
     'created more than 7 days before' => [7 * 86_400 + 60, false],
-    'created 4 minutes after (clock skew)' => [-240, true],
-    'created more than 5 minutes after' => [-360, false],
+    'created 14 minutes after (clock skew)' => [-840, true],
+    'created more than 15 minutes after' => [-960, false],
 ]);
 
 it('takes the maximum delay from max_delay_days', function (mixed $days, int $createdDaysAgo, bool $valid) {
@@ -164,3 +165,25 @@ it('reads the token time', function (string $text, ?int $expected) {
     'no time' => ["Status: Rejection.\n", null],
     'another zone' => ["Time stamp: Dec 15 09:29:50 2026 CET\n", null],
 ]);
+
+it('refuses to anchor a checkpoint older than max_delay_days, without asking the TSA', function (mixed $days, int $ageDays) {
+    // The token would never verify: it would look like tampering.
+    Http::fake();
+    $cp = genTimeCheckpoint(now()->startOfSecond()->subDays($ageDays)->subSecond());
+
+    expect(fn () => genTimeAnchor(['max_delay_days' => $days])->anchor($cp))->toThrow(
+        RuntimeException::class,
+        "Checkpoint $cp->id was created more than $ageDays days ago, so a timestamp taken now would not verify (max_delay_days). If anchoring was down longer than that, raise max_delay_days and run chronicle:anchor:retry again.",
+    );
+    Http::assertNothingSent();
+})->with([
+    'the default 7 days' => [null, 7],
+    '2 days' => [2, 2],
+]);
+
+it('anchors a checkpoint up to max_delay_days old', function () {
+    $cp = genTimeCheckpoint(now()->startOfSecond()->subDays(7)->addMinute());
+    Http::fake(['tsa.example.test' => Http::response(genTimeToken($cp))]);
+
+    expect(genTimeAnchor()->anchor($cp)->proof)->not->toBeNull();
+});
