@@ -23,6 +23,9 @@ enum VerificationFailure: string
     // The key is configured but cannot verify: the signature could not be checked.
     case KeyUnusable = 'key_unusable';
 
+    // verifyRetained(): a pruned stream holds nothing the chain binds yet.
+    case NothingBound = 'nothing_bound';
+
     // Checkpoint-chain / segment
     case CheckpointChainBroken = 'checkpoint_chain_broken';
     case CheckpointHeadMismatch = 'checkpoint_head_mismatch';

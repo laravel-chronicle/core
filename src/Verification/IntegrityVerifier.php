@@ -159,7 +159,10 @@ final class IntegrityVerifier
      * binds, from the entry after that one, and fromSequence() says where.
      *
      * It fails as verify() does when no checkpoint is left to hold the entries
-     * against, or nothing after the first entry left. Nothing records a prune,
+     * against. When nothing is left after the first entry, as on a quiet stream
+     * pruned to its checkpoint head, it fails with nothing_bound at that entry:
+     * not a mismatch, but nothing the chain binds can be verified before the
+     * next entry is recorded. Nothing records a prune,
      * so entries deleted from the front of a stream pass as pruned: use
      * verify() where the whole stream has to be there.
      *
@@ -183,7 +186,16 @@ final class IntegrityVerifier
         $through = (int) $walked->toSequence();
 
         if ($walked->isValid() && $through <= $completeFrom) {
-            return $this->verifyWhole($onProgress);
+            // Nothing after the oldest entry left: there is nothing the chain
+            // binds to verify, which is not a mismatch either.
+            $nothing = new VerificationResult;
+            $nothing->fail(
+                VerificationFailure::NothingBound->value,
+                Chronicle::newEntryQuery()->where('stream', $this->stream)->where('sequence', $completeFrom)->firstOrFail(['id'])->id,
+                $completeFrom,
+            );
+
+            return $this->announce($nothing, VerificationScope::FromCheckpoint);
         }
 
         if ($walked->isValid()) {

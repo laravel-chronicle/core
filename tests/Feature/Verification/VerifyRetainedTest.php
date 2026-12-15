@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Checkpoints\CheckpointCreator;
+use Chronicle\Events\VerificationFailed;
 use Chronicle\Events\VerificationPassed;
 use Chronicle\Lifecycle\LegalHold;
 use Chronicle\Support\CanonicalPayloadSerializer;
 use Chronicle\Verification\IntegrityVerifier;
+use Chronicle\Verification\VerificationFailure;
 use Chronicle\Verification\VerificationResult;
 use Chronicle\Verification\VerificationScope;
 use Illuminate\Database\Query\Builder;
@@ -136,8 +138,41 @@ it('fails when nothing the chain binds is left', function () {
     }
 
     retainedEntries()->where('sequence', '<=', 11)->delete();
+    $result = retained();
 
-    expect(retained()->isValid())->toBeFalse();
+    // Not a mismatch: nothing the chain binds can be verified before the next
+    // entry is recorded (#341).
+    expect($result->isValid())->toBeFalse()
+        ->and($result->failureType())->toBe(VerificationFailure::NothingBound->value)
+        ->and($result->failureSequence())->toBe(12)
+        ->and($result->entryId())->toBe(retainedEntries()->where('sequence', 12)->value('id'));
+});
+
+it('fails on the entry itself when the one left was changed', function () {
+    foreach (range(1, 3) as $ignored) {
+        retainedSegment();
+    }
+
+    retainedEntries()->where('sequence', '<=', 11)->delete();
+    retainedEntries()->where('sequence', 12)->update(['payload_hash' => str_repeat('0', 64)]);
+
+    expect(retained()->failureType())->toBe(VerificationFailure::PayloadHashMismatch->value);
+});
+
+it('announces nothing_bound as a failure from the checkpoint', function () {
+    foreach (range(1, 3) as $ignored) {
+        retainedSegment();
+    }
+
+    retainedEntries()->where('sequence', '<=', 11)->delete();
+    Event::fake([VerificationFailed::class]);
+
+    retained();
+
+    Event::assertDispatchedTimes(VerificationFailed::class, 1);
+    Event::assertDispatched(fn (VerificationFailed $event) => $event->failureCode === 'nothing_bound'
+        && $event->scope === VerificationScope::FromCheckpoint
+        && $event->sequence === 12);
 });
 
 it('fails on an entry whose payload hash does not match', function (int $sequence) {
