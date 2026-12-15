@@ -40,6 +40,23 @@ readonly class AnchorManager
         return array_keys($providers);
     }
 
+    /**
+     * The checkpoints known to be gone whose anchors the provider's record
+     * still holds, from its missing_checkpoints config, such as after a
+     * database restore.
+     *
+     * @return list<string>
+     */
+    public function missingCheckpoints(string $name): array
+    {
+        /** @var array<string, mixed> $providers */
+        $providers = $this->config['providers'] ?? [];
+        $provider = $providers[$name] ?? null;
+        $ids = is_array($provider) ? ($provider['missing_checkpoints'] ?? []) : [];
+
+        return is_array($ids) ? array_values(array_filter($ids, is_string(...))) : [];
+    }
+
     public function provider(string $name): AnchorProvider
     {
         /** @var array<string, mixed> $providers */

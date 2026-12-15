@@ -912,7 +912,14 @@ final class VerifyEntryCommand extends Command
         if ($result->hasFailed()) {
             $this->error('Anchor verification failed.');
             $this->line('Type: '.$result->failureType());
-            $this->line('Checkpoint: '.$result->entryId());
+
+            if (($result->entryId() ?? '') !== '') {
+                $this->line('Checkpoint: '.$result->entryId());
+            }
+
+            if (($provider = $result->anchorFailure()?->provider) !== null) {
+                $this->line("Provider: $provider");
+            }
 
             $run = $this->runOf(VerificationRun::MODE_ANCHORS, 0, $result->failureType() ?? 'unknown', $result->entryId());
 

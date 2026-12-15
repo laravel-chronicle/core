@@ -286,6 +286,12 @@ return [
         'queue' => env('CHRONICLE_ANCHORING_QUEUE'),
 
         // name => ['provider' => class, ...provider config]
+        //
+        // A provider that keeps its own record (an IndexedAnchorProvider, such
+        // as laravel-chronicle/anchor-s3) is checked from that record, and
+        // verification fails on an anchor in it whose checkpoint is gone. List
+        // checkpoints known to be gone, such as after a database restore, in
+        // its 'missing_checkpoints' => ['01J...'].
         'providers' => [
             // 'rfc3161' => [
             //     'provider' => \Chronicle\Anchoring\Rfc3161TimestampAnchor::class,

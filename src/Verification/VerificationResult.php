@@ -71,9 +71,9 @@ final class VerificationResult
     /**
      * Mark an anchor verification as failed, at the checkpoint of the anchor.
      */
-    public function failAnchor(AnchorFailure $failure): void
+    public function failAnchor(AnchorFailure $failure, VerificationFailure $type = VerificationFailure::AnchorInvalid): void
     {
-        $this->fail(VerificationFailure::AnchorInvalid->value, $failure->checkpointId);
+        $this->fail($type->value, $failure->checkpointId);
         $this->anchorFailure = $failure;
     }
 
