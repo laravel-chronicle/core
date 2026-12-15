@@ -10,6 +10,14 @@ breaking changes between any two versions - see upgrade notes per version.
 
 ## [Unreleased]
 
+---
+
+## [1.21.0] - 2026-12-15
+
+### Added
+
+- Failure type `nothing_bound`, `VerificationFailure::NothingBound` (#341).
+
 ### Changed
 
 - `IntegrityVerifier::verifyRetained()` fails with the new `nothing_bound` code on a stream pruned down to its checkpoint head, where nothing the chain binds is left yet. The failure is at the first entry after the gap. It failed as `chain_hash_mismatch` there. It is still a failure, as nothing was verified, and it holds until the next entry is recorded (#341).
