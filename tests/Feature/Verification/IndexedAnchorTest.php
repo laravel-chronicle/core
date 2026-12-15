@@ -9,8 +9,7 @@ declare(strict_types=1);
  *
  * - GHSA-r6xh-rq3p-q94f: an anchor row set to failed or pending, or deleted,
  *   skipped its provider. The record is checked by checkpoint id instead.
- * - GHSA-r247-2phq-4cgj, for these providers: a deleted checkpoint left its
- *   anchor behind, unchecked. An anchor without a checkpoint now fails.
+ * - The record is listed: an anchor whose checkpoint is gone fails.
  */
 
 use Chronicle\Anchoring\CheckpointAnchor;
@@ -165,7 +164,6 @@ it('fails an anchor in the record whose checkpoint is gone', function (array $op
 ]);
 
 it('fails when the newest checkpoint is deleted', function () {
-    // GHSA-r247: deleting the newest checkpoints left no trace for verify.
     indexedCheckpoint(1);
     $newest = indexedCheckpoint(2);
     Checkpoint::query()->whereKey($newest->id)->delete();

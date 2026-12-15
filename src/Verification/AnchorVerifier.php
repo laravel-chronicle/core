@@ -22,7 +22,7 @@ use WeakMap;
  * from that record by checkpoint id, never from its anchor rows, which can be
  * set to failed or deleted (GHSA-r6xh-rq3p-q94f). verify() also lists each
  * such record, and fails on an anchor whose checkpoint is gone, unless the
- * provider's missing_checkpoints config names it (GHSA-r247-2phq-4cgj).
+ * provider's missing_checkpoints config names it.
  *
  * verify() fires AnchorVerificationPassed or AnchorVerificationFailed, unless
  * the verifier comes from withoutEvents(). The check of a single checkpoint
