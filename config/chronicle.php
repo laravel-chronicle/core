@@ -291,6 +291,7 @@ return [
             //     'provider' => \Chronicle\Anchoring\Rfc3161TimestampAnchor::class,
             //     'tsa_url' => env('CHRONICLE_TSA_URL'),
             //     'tsa_certificate' => env('CHRONICLE_TSA_CERTIFICATE'), // path to PEM
+            //     'max_delay_days' => 7, // a token issued later than this after its checkpoint fails verification
             // ],
         ],
     ],
