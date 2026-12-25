@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Chronicle\Console\Commands;
 
 use Carbon\Carbon;
+use Carbon\Exceptions\InvalidFormatException;
 use Chronicle\Entry\Entry;
 use Chronicle\Exceptions\InvalidStreamException;
 use Chronicle\Facades\Chronicle;
@@ -16,7 +17,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
-use Throwable;
 
 /**
  * Artisan command that prunes audit entries according to the configured retention policy.
@@ -37,8 +37,6 @@ final class PruneCommand extends Command
         $cutoff = $this->resolveCutoff();
 
         if ($cutoff === null) {
-            $this->error('No retention target specified. Pass --older-than=N or --before=YYYY-MM-DD, or set chronicle.prune.default_retention_days in config.');
-
             return self::FAILURE;
         }
 
@@ -135,36 +133,69 @@ final class PruneCommand extends Command
         return self::SUCCESS;
     }
 
+    /**
+     * The date before which entries are pruned, or null after an error is
+     * printed. What gets pruned cannot be restored, so a value that is not
+     * clear is refused, not guessed.
+     */
     protected function resolveCutoff(): ?Carbon
     {
-        if ($this->option('older-than') !== null) {
-            /** @var string $days */
-            $days = $this->option('older-than');
+        $olderThan = $this->option('older-than');
 
-            return Carbon::now()->subDays((int) $days);
+        if ($olderThan !== null) {
+            return $this->cutoffFromDays($olderThan, '--older-than');
         }
 
         if ($this->option('before') !== null) {
             /** @var string $before */
             $before = $this->option('before');
 
-            try {
-                return Carbon::parse($before);
-            } catch (Throwable) {
-                $this->error("Invalid date format for --before: \"$before\". Expected Y-m-d.");
-
-                return null;
-            }
+            return $this->cutoffFromDate($before);
         }
 
-        /** @var int|null $configured */
         $configured = Config::get('chronicle.prune.default_retention_days');
 
         if ($configured !== null) {
-            return Carbon::now()->subDays($configured);
+            return $this->cutoffFromDays($configured, 'chronicle.prune.default_retention_days');
         }
 
+        $this->error('No retention target specified. Pass --older-than=N or --before=YYYY-MM-DD, or set chronicle.prune.default_retention_days in config.');
+
         return null;
+    }
+
+    private function cutoffFromDays(mixed $value, string $source): ?Carbon
+    {
+        // filter_var() reads true as 1, and env() returns true for "true".
+        $days = is_bool($value)
+            ? false
+            : filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 36500]]);
+
+        if (! is_int($days)) {
+            $this->error("$source must be a whole number of days, from 1 to 36500.");
+
+            return null;
+        }
+
+        return Carbon::now()->subDays($days);
+    }
+
+    private function cutoffFromDate(string $value): ?Carbon
+    {
+        try {
+            $date = Carbon::createFromFormat('!Y-m-d', $value);
+        } catch (InvalidFormatException) {
+            $date = null;
+        }
+
+        // A day that does not exist, such as 2025-02-30, moves to the next month.
+        if ($date === null || $date->format('Y-m-d') !== $value) {
+            $this->error("Invalid date format for --before: \"$value\". Expected Y-m-d.");
+
+            return null;
+        }
+
+        return $date;
     }
 
     /**

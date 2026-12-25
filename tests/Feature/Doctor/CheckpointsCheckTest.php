@@ -176,12 +176,12 @@ it('finds nothing wrong with a ledger that was pruned', function (int $keptDays)
     checkpointedEntries(['held', 's', 'held', 's']);
     $this->travel(40)->days();
     checkpointedEntries(['s', 's']);
-    $this->travel(1)->days();
+    $this->travel(2)->days();
     $this->artisan('chronicle:prune', ['--older-than' => $keptDays, '--force' => true])->assertSuccessful();
 
-    expect(Chronicle::newEntryQuery()->count())->toBe($keptDays === 0 ? 2 : 4)
+    expect(Chronicle::newEntryQuery()->count())->toBe($keptDays === 1 ? 2 : 4)
         ->and(doctorResults('Checkpoints')[0])->toStartWith('ok: ');
-})->with(['the old ones' => 30, 'all but the held ones' => 0]);
+})->with(['the old ones' => 30, 'all but the held ones' => 1]);
 
 it('leaves out a stream whose entries were all pruned', function () {
     recordInStream('tenant:1');

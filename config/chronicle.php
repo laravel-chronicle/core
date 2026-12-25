@@ -149,7 +149,7 @@ return [
     |--------------------------------------------------------------------------
     |
     | Used by `chronicle:prune`. Set default_retention_days to null to
-    | disable automatic pruning.
+    | disable automatic pruning, or to a whole number of days from 1.
     |
     */
     'prune' => [
