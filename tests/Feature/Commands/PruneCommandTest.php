@@ -130,6 +130,59 @@ it('shows a human-readable error for an unparseable --before value', function ()
         ->expectsOutputToContain('Invalid date format');
 });
 
+it('refuses an --older-than that is not a whole number from 1 and prunes nothing', function (string $days) {
+    config(['chronicle.prune.default_retention_days' => 30]);
+    seedEntries(2, now()->subDays(400)->toDateTimeString());
+
+    $this->artisan('chronicle:prune', ['--older-than' => $days, '--force' => true])
+        ->expectsOutput('--older-than must be a whole number of days, from 1 to 36500.')
+        ->assertFailed();
+
+    expect(Entry::count())->toBe(2);
+})->with(['abc', '', '0', '-5', '1.5', '30days', '36501', '9223372036854775807', '99999999999999999999']);
+
+it('refuses a default_retention_days that is not a whole number from 1 and prunes nothing', function (mixed $days) {
+    config(['chronicle.prune.default_retention_days' => $days]);
+    seedEntries(2, now()->subDays(400)->toDateTimeString());
+
+    $this->artisan('chronicle:prune', ['--force' => true])
+        ->expectsOutput('chronicle.prune.default_retention_days must be a whole number of days, from 1 to 36500.')
+        ->assertFailed();
+
+    expect(Entry::count())->toBe(2);
+})->with(['abc', '', '0', 0, -5, 1.5, true, false, 36501]);
+
+it('accepts a default_retention_days that env() returns as a string', function () {
+    config(['chronicle.prune.default_retention_days' => '30']);
+    seedEntries(3, now()->subDays(60)->toDateTimeString());
+    seedEntries(2, now()->subDays(10)->toDateTimeString());
+
+    $this->artisan('chronicle:prune')->assertSuccessful();
+
+    expect(Entry::count())->toBe(2);
+});
+
+it('refuses a --before that is not a Y-m-d date and prunes nothing', function (string $before) {
+    config(['chronicle.prune.default_retention_days' => 30]);
+    seedEntries(2, '2024-01-01 00:00:00');
+
+    $this->artisan('chronicle:prune', ['--before' => $before, '--force' => true])
+        ->expectsOutputToContain('Invalid date format for --before')
+        ->doesntExpectOutputToContain('No retention target')
+        ->assertFailed();
+
+    expect(Entry::count())->toBe(2);
+})->with(['tomorrow', '', '2025-02-30', '2025-1-5', '2025-01-01 12:00', '2025-01-01T00:00:00Z', '01/02/2025', '2025-01-01+1 day']);
+
+it('prunes up to the start of the day given in --before', function () {
+    seedEntries(1, '2024-12-31 23:59:59');
+    seedEntries(2, '2025-01-01 00:00:00');
+
+    $this->artisan('chronicle:prune', ['--before' => '2025-01-01'])->assertSuccessful();
+
+    expect(Entry::count())->toBe(2);
+});
+
 it('dry-run shows oldest and newest in range', function () {
     seedEntries(3, '2024-01-15 00:00:00');
 

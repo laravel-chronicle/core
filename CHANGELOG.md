@@ -10,6 +10,10 @@ breaking changes between any two versions - see upgrade notes per version.
 
 ## [Unreleased]
 
+### Fixed
+
+- `chronicle:prune` guessed at a retention target it could not read, and pruned. `--older-than=abc`, `0` or an empty value pruned every entry it may prune, and a negative number moved the cutoff into the future. `--older-than` and `chronicle.prune.default_retention_days` now take a whole number of days from 1 to 36500, and `--before` takes an existing date as `Y-m-d` only, as its help text says. Anything else, such as `tomorrow`, `2025-02-30` or a date with a time, stops with an error and prunes nothing (#343).
+
 ---
 
 ## [1.21.0] - 2026-12-15
